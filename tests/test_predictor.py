@@ -916,7 +916,8 @@ class BoostTests(unittest.TestCase):
     def test_build_boost_table_all_fallback_without_manual_avg(self):
         from predictor.boost import boost_analyze, build_boost_table
 
-        constraints, est = self._estimate()
+        # 不带 pgr 约束 → 没有 pgr 再分配，所有颜色都回退基础模型
+        constraints, est = self._estimate(pgr=None)
         boost = boost_analyze(
             est, self.catalog, self.items_path, constraints=constraints
         )
@@ -938,11 +939,14 @@ class BoostTests(unittest.TestCase):
         )
         table = build_boost_table(boost, est)
         rows = {row["color"]: row for row in table["rows"]}
-        # 红色在无容差时不可行 → 回退基础模型值
+        # 红色在无容差时不可行 → 不标为 solver 校验
         self.assertEqual(boost["colors"]["red"]["status"], "infeasible")
-        self.assertEqual(rows["red"]["count"], est["count"]["red"])
-        self.assertEqual(rows["red"]["value"], est["value"]["red"])
         self.assertNotEqual(rows["red"]["price_source"], "solver 校验")
+        # 三个 pgr 颜色都未确定 → 剩余 pgr=12 在它们之间再分配
+        pgr_counts = sum(rows[c]["count"] for c in ("purple", "golden", "red"))
+        self.assertAlmostEqual(pgr_counts, 12.0, places=6)
+        for color in ("purple", "golden", "red"):
+            self.assertEqual(rows[color]["price_source"], "pgr 再分配", color)
 
     def test_format_boost_table_output(self):
         from predictor.boost import boost_analyze, format_boost_table
@@ -954,10 +958,95 @@ class BoostTests(unittest.TestCase):
         )
         self.assertIn("Solver 辅助分析后的估算结果", text)
         self.assertIn("solver 校验", text)
-        self.assertIn("仅对用户手动指定 avg", text)
+        self.assertIn("手动指定 avg 的颜色用 solver 建议值", text)
+        self.assertIn("pgr 再分配", text)
         self.assertIn("Solver 辅助估算总价", text)
         self.assertIn("total", text)
         self.assertIn("100.0%", text)
+
+    def test_boost_exact_avg_wins_over_nearer_count(self):
+        """BUG 回归：red avg=774,666、数量估计 2.05 时，应选精确命中的 3 件而非近似的 2 件。"""
+        from predictor.boost import boost_analyze
+
+        constraints, est = self._estimate(red=774666)
+        result = boost_analyze(
+            est, self.catalog, self.items_path, constraints=constraints, window=4
+        )
+        red = result["colors"]["red"]
+        self.assertEqual(red["status"], "ok")
+        self.assertEqual(red["avg_offset"], 0)
+        self.assertEqual(red["suggested_count"], 3)
+        self.assertEqual(red["suggested_avg"], 774666)
+        # 精确候选里还应有 6 件（同样偏移 0），但更接近数量估计的是 3 件
+        exact_counts = [c["count"] for c in red["candidates"] if c["offset"] == 0]
+        self.assertIn(3, exact_counts)
+        self.assertIn(6, exact_counts)
+
+    def test_pgr_redistribution_after_solver_determines_one(self):
+        from predictor.boost import boost_analyze
+
+        constraints, est = self._estimate(red=774666)
+        result = boost_analyze(
+            est, self.catalog, self.items_path, constraints=constraints
+        )
+        # solver 确定 red=3 → 剩余 pgr 9 分给 purple/golden
+        self.assertEqual(result["pgr_target"], 12.0)
+        redistribution = result["pgr_redistribution"]
+        self.assertIn("purple", redistribution)
+        self.assertIn("golden", redistribution)
+        self.assertNotIn("red", redistribution)
+        self.assertAlmostEqual(redistribution["purple"]["count"], 5.97, places=1)
+        self.assertAlmostEqual(redistribution["golden"]["count"], 3.03, places=1)
+        self.assertAlmostEqual(
+            redistribution["purple"]["count"] + redistribution["golden"]["count"],
+            9.0,
+            places=6,
+        )
+        self.assertEqual(redistribution["purple"]["remaining"], 9.0)
+
+    def test_pgr_redistribution_after_solver_determines_two(self):
+        from predictor.boost import boost_analyze
+
+        constraints, est = self._estimate(red=896000, golden=198333)
+        result = boost_analyze(
+            est, self.catalog, self.items_path, constraints=constraints
+        )
+        self.assertEqual(result["colors"]["red"]["status"], "ok")
+        self.assertEqual(result["colors"]["golden"]["status"], "ok")
+        redistribution = result["pgr_redistribution"]
+        self.assertIn("purple", redistribution)
+        self.assertNotIn("red", redistribution)
+        self.assertNotIn("golden", redistribution)
+        expected = 12.0 - result["colors"]["red"]["suggested_count"] - result["colors"]["golden"]["suggested_count"]
+        self.assertAlmostEqual(redistribution["purple"]["count"], expected, places=6)
+
+    def test_pgr_redistribution_without_manual_avg(self):
+        from predictor.boost import boost_analyze
+
+        constraints, est = self._estimate()
+        result = boost_analyze(
+            est, self.catalog, self.items_path, constraints=constraints
+        )
+        redistribution = result["pgr_redistribution"]
+        self.assertEqual(set(redistribution), {"purple", "golden", "red"})
+        total = sum(info["count"] for info in redistribution.values())
+        self.assertAlmostEqual(total, 12.0, places=6)
+        # 按基础模型估计数量比例分配
+        est_total = sum(est["count"][c] for c in ("purple", "golden", "red"))
+        for color in ("purple", "golden", "red"):
+            expected = 12.0 * est["count"][color] / est_total
+            self.assertAlmostEqual(redistribution[color]["count"], expected, places=6)
+
+    def test_no_pgr_redistribution_without_pgr_constraint(self):
+        from predictor.boost import boost_analyze
+
+        constraints, est = self._estimate(pgr=None, red=896000)
+        result = boost_analyze(
+            est, self.catalog, self.items_path, constraints=constraints
+        )
+        self.assertEqual(result["pgr_redistribution"], {})
+        self.assertEqual(result["colors"]["red"]["status"], "ok")
+        self.assertEqual(result["colors"]["purple"]["status"], "skipped")
 
     def test_boost_cli_flag(self):
         from predictor.cli import main
@@ -981,6 +1070,9 @@ class BoostTests(unittest.TestCase):
         self.assertIn("Solver 辅助分析后的估算结果", text)
         self.assertIn("Solver 辅助估算总价", text)
         self.assertIn("solver 校验", text)
+        # 剩余 pgr 再分配
+        self.assertIn("pgr=12 再分配", text)
+        self.assertIn("pgr 再分配", text)
         # 追加的表格位于 boost 分析之后
         self.assertLess(
             text.index("Boost 模式：C++ solver 辅助分析"),

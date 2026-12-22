@@ -10,8 +10,14 @@ boost 只对**用户手动指定了 avg 的颜色**做可行性校验，其余�
   1. 在 n_est 附近取若干候选件数 n（默认 ±2）；
   2. 对每个 n，从用户给定的 avg 开始按偏移量由小到大搜索一个“可达均价” a（该均价下
      solver 确实能枚举出组合），搜索范围默认 ±2%；
-  3. 结合“件数偏离 n_est 的程度”和“可达均价偏离给定 avg 的程度”给候选打分，取最优；
+  3. 若有候选能**精确**命中给定均价（偏移 0，即某种取整规则下成立），只在这些候选中
+     选件数最接近 n_est 的；只有全部候选都不精确命中时才退回到“件数偏移 + 0.5×均价
+     偏移”打分（避免为了凑一个近似的均价而选错件数）；
   4. 用 solver 给出的可行组合总价中位数作为该色的建议总价。
+
+另外，pgr 约束下若 solver 已确定紫/金/红中部分颜色的数量，会把**剩余 pgr** 在其余
+未确定的 pgr 颜色之间按基础模型估计数量的比例重新分配（已确定两者时剩余一者直接
+确定）。
 
 输出保留基础模型的结果，同时给出 solver 校验后的建议件数、可达均价、偏移与建议总价。
 """
@@ -20,8 +26,9 @@ from __future__ import annotations
 
 import math
 
-from .data import COLORS
+from .data import COLORS, PGR_COLORS
 from .itemguess import solve_items
+from .model import allocate_with_bounds
 
 BOOST_MODES = ("ROUND", "TRUNC")
 DEFAULT_WINDOW = 2          # 候选件数在 n_est 附近 ±window
@@ -247,11 +254,21 @@ def boost_analyze(
             results[color] = entry
             continue
 
-        best = min(feasible, key=lambda item: (item["score"], item["count"]))
+        # 优先精确命中给定均价（offset==0，即某取整规则下 sum/n 正好等于 avg）；
+        # 只有全部候选都是近似命中时，才用“件数偏移 + 0.5×均价偏移”打分。
+        exact = [item for item in feasible if item["offset"] == 0]
+        if exact:
+            best = min(
+                exact,
+                key=lambda item: (abs(item["count"] - n_est), item["count"]),
+            )
+        else:
+            best = min(feasible, key=lambda item: (item["score"], item["count"]))
         entry["suggested_count"] = best["count"]
         entry["suggested_avg"] = best["avg"]
         entry["avg_offset"] = best["offset"]
         entry["avg_offset_pct"] = best["avg_pen"] * 100.0
+        entry["exact"] = bool(best["offset"] == 0)
         entry["suggested_value"] = best["sums"][len(best["sums"]) // 2]
         entry["status"] = "ok"
         entry["note"] = (
@@ -262,11 +279,68 @@ def boost_analyze(
         total_suggested_value += entry["suggested_value"]
         results[color] = entry
 
+    # pgr 约束下：solver 已确定的紫/金/红数量会占用 pgr，剩余 pgr 在未确定的
+    # pgr 颜色之间按基础模型估计数量比例重新分配；若只剩一个未确定颜色，则它
+    # 直接取得剩余值。
+    pgr_target = None
+    if constraints is not None and constraints.get("pgr") is not None:
+        pgr_target = float(constraints["pgr"])
+
+    pgr_redistribution = {}
+    if pgr_target is not None:
+        determined = {}
+        undetermined = []
+        for color in PGR_COLORS:
+            entry = results.get(color) or {}
+            if entry.get("status") == "ok" and entry.get("suggested_count") is not None:
+                determined[color] = float(entry["suggested_count"])
+            else:
+                undetermined.append(color)
+
+        remaining = pgr_target - sum(determined.values())
+        if undetermined and remaining >= 0:
+            weights = {}
+            for color in undetermined:
+                weight = float((est.get("count") or {}).get(color, 0.0) or 0.0)
+                weights[color] = max(weight, 1e-9)
+            bounds = {}
+            for color in undetermined:
+                if constraints is not None:
+                    bounds[color] = (constraints.get("counts") or {}).get(
+                        color, (None, None)
+                    )
+                else:
+                    bounds[color] = (None, None)
+            alloc, _feasible = allocate_with_bounds(
+                remaining, undetermined, weights, bounds
+            )
+            for color in undetermined:
+                entry = results.get(color) or {}
+                alloc_count = float(alloc.get(color, 0.0))
+                base_avg = (est.get("unit_price") or {}).get(color)
+                alloc_value = (
+                    alloc_count * float(base_avg) if base_avg is not None else None
+                )
+                entry["reallocated_count"] = alloc_count
+                entry["reallocated_value"] = alloc_value
+                pgr_redistribution[color] = {
+                    "count": alloc_count,
+                    "value": alloc_value,
+                    "remaining": remaining,
+                }
+                if entry.get("note"):
+                    entry["note"] += f"；pgr 再分配 {alloc_count:.2f}"
+                else:
+                    entry["note"] = f"pgr 再分配 {alloc_count:.2f}"
+                results[color] = entry
+
     return {
         "colors": results,
         "total_est_value": total_est_value,
         "total_suggested_value": total_suggested_value,
         "total_suggested_count": total_suggested_count,
+        "pgr_target": pgr_target,
+        "pgr_redistribution": pgr_redistribution,
         "window": window,
         "max_offset": max_offset,
         "modes": list(modes),
@@ -353,15 +427,40 @@ def format_boost(boost, constraints=None):
             lines.append(grey(f"  {color}: {note}"))
         elif entry.get("status") not in ("zero",):
             lines.append(yellow(f"  {color}: {note}"))
+
+    redistribution = boost.get("pgr_redistribution") or {}
+    if redistribution:
+        lines.append(
+            grey(
+                f"\n  pgr={boost.get('pgr_target'):g} 再分配"
+                "（solver 已确定颜色后，剩余 pgr 按基础模型估计数量比例分给未确定颜色）:"
+            )
+        )
+        for color in PGR_COLORS:
+            if color not in redistribution:
+                continue
+            info = redistribution[color]
+            value = info.get("value")
+            value_text = f"，按基础模型均价计总价 {value:,.0f}" if value is not None else ""
+            lines.append(
+                cyan(
+                    f"    {color}: {info['count']:.2f}{value_text}"
+                    f"（剩余 pgr {info['remaining']:g}）"
+                )
+            )
     return "\n".join(lines)
 
 
 def build_boost_table(boost, est):
     """把 solver 辅助分析结果整理成与基础估算表同构的表格数据。
 
-    只有 status=ok（即用户手动指定了 avg 且 solver 找到可行解）的颜色用 solver
-    建议的件数/可达均价/总价；其余颜色（未指定 avg 的 skipped、zero、infeasible）
-    回退到基础模型的估算值。
+    优先级：
+      1. status=ok（用户手动指定了 avg 且 solver 找到可行解）→ 用 solver 建议的
+         件数/可达均价/总价，均价来源标为“solver 校验”；
+      2. 有 pgr 再分配结果（未手动指定 avg 的 pgr 颜色，其数量由剩余 pgr 按比例
+         重新分配得到）→ 用再分配后的件数与按基础模型均价计算的总价，来源标为
+         “pgr 再分配”；
+      3. 其余颜色（未指定 avg 的 skipped、zero、infeasible）→ 回退基础模型值。
     """
     rows = []
     total_count = 0.0
@@ -382,6 +481,12 @@ def build_boost_table(boost, est):
                 )
             else:
                 count_range = (None, None)
+        elif entry.get("reallocated_count") is not None:
+            count = float(entry["reallocated_count"])
+            avg = (est.get("unit_price") or {}).get(color)
+            value = float(entry.get("reallocated_value") or 0.0)
+            source = "pgr 再分配"
+            count_range = (count, count)
         else:
             count = float((est.get("count") or {}).get(color, 0.0) or 0.0)
             avg = (est.get("unit_price") or {}).get(color)
@@ -421,7 +526,8 @@ def format_boost_table(boost, est):
     lines.append(cyan("\n=== Solver 辅助分析后的估算结果 ==="))
     lines.append(
         grey(
-            "（仅对用户手动指定 avg 的颜色用 solver 建议值，其余回退到基础模型）"
+            "（手动指定 avg 的颜色用 solver 建议值；其余 pgr 颜色按剩余 pgr 再分配；"
+            "其他回退基础模型）"
         )
     )
 

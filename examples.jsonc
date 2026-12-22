@@ -1454,7 +1454,7 @@
         //   解决1: 收集蓝色价值列表数据
         //     问题: 手动采集难度过高
         //     解决: OCR 自动化
-        //   解决2: 使用 (total.price - [purple, golden, red].price) / blue.count,
+        //   解决2(完成): 使用 (total.price - [purple, golden, red].price) / blue.count,
         //          辅以 items.json 分析分布情况进行训练
         //     问题: 仅对 green.count == 0 场景可用
         // 分析2: 蓝色本身分布随机性过大
