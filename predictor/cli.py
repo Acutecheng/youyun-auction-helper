@@ -28,6 +28,7 @@ from .data import (
     load_jsonc,
 )
 from .ansi import cyan, grey, red, set_color_mode, yellow
+from .boost import boost_analyze, format_boost
 from .itemguess import SolverUnavailable, format_guess, guess_items
 from .model import (
     DEFAULT_KERNEL_BW,
@@ -283,8 +284,35 @@ def main(argv=None):
         action="store_true",
         help="guess 中将数量分析值视为下界（对应 solver 的 may_count_is_min）",
     )
+    parser.add_argument(
+        "--boost",
+        action="store_true",
+        help="boost 模式：基础功能不变，额外用 C++ solver 校验数量/总价估算",
+    )
+    parser.add_argument(
+        "--boost-window",
+        dest="boost_window",
+        type=int,
+        default=2,
+        help="boost 模式的候选件数范围：模型估计数量 ±N（默认 2）",
+    )
+    parser.add_argument(
+        "--boost-avg-tolerance",
+        dest="boost_avg_tol",
+        type=float,
+        default=0.02,
+        help="boost 模式允许的可达均价偏移比例（默认 0.02，即 ±2%%）",
+    )
+    parser.add_argument(
+        "--boost-max-count",
+        dest="boost_max_count",
+        type=int,
+        default=30,
+        help="boost 模式中 solver 校验的最大件数（默认 30）",
+    )
     args = parser.parse_args(argv)
     set_color_mode(args.color)
+    boost_enabled = bool(args.boost)
 
     root = Path(__file__).resolve().parent.parent
     items_arg = args.items if args.items is not None else str(root / "Items.json")
@@ -367,7 +395,33 @@ def main(argv=None):
     print(cyan(f"已读取 {len(samples)} 条样本: {data_path}"))
     print_model(model)
 
+    if boost_enabled:
+        print(yellow(
+            "Boost 模式已开启：每次估算会额外用 C++ solver 校验数量与总价。"
+        ))
+
     constraints = new_constraints()
+
+    def estimate_and_print():
+        """统一入口：估算 +（boost 模式下）solver 辅助分析。"""
+        est = estimate_from_model(model, constraints)
+        print_estimate(model, constraints, est)
+        if boost_enabled:
+            try:
+                boost = boost_analyze(
+                    est,
+                    model.get("catalog") or {},
+                    items_path,
+                    window=args.boost_window,
+                    max_offset=args.boost_avg_tol,
+                    max_solver_count=args.boost_max_count,
+                )
+                print(format_boost(boost, constraints))
+            except SolverUnavailable as exc:
+                print(yellow(str(exc)))
+            except Exception as exc:
+                print(yellow(f"boost 分析失败: {exc}"))
+        return est
 
     print(grey("\n可用命令:"))
     print(grey("  pgr <count>"))
@@ -378,6 +432,8 @@ def main(argv=None):
     print(grey("  reset"))
     print(grey("  reload        # 重新读取样本并重建模型"))
     print(grey("  exit / quit"))
+    if boost_enabled:
+        print(grey("Boost: 每次估算后追加 C++ solver 的数量/总价校验（--boost-window / --boost-avg-tolerance / --boost-max-count 可调）"))
     print(grey("颜色: green, blue, purple, golden, red"))
     print(grey("说明: 估算基于从样本学习到的核加权模型，不依赖样本精确匹配。"))
 
@@ -418,15 +474,13 @@ def main(argv=None):
             constraints = new_constraints()
             print(cyan(f"已重新加载 {len(samples)} 条样本，约束已重置。"))
             print_model(model)
-            est = estimate_from_model(model, constraints)
-            print_estimate(model, constraints, est)
+            estimate_and_print()
             continue
 
         if cmd == "reset":
             constraints = new_constraints()
             print(cyan("已重置所有约束，开始新一轮。"))
-            est = estimate_from_model(model, constraints)
-            print_estimate(model, constraints, est)
+            estimate_and_print()
             continue
 
         if cmd == "explain":
@@ -475,8 +529,7 @@ def main(argv=None):
             constraints["pgr"] = value
             print(cyan(f"已设置 pgr = {value}"))
 
-            est = estimate_from_model(model, constraints)
-            print_estimate(model, constraints, est)
+            estimate_and_print()
             continue
 
         color_key = cmd
@@ -563,8 +616,7 @@ def main(argv=None):
             constraints["avgs"][color] = target
             print(cyan(f"已设置 {color} avg = {fmt_money(target)}"))
 
-            est = estimate_from_model(model, constraints)
-            print_estimate(model, constraints, est)
+            estimate_and_print()
             continue
 
         if len(tokens) != 3:
@@ -628,8 +680,7 @@ def main(argv=None):
                 )
             )
 
-        est = estimate_from_model(model, constraints)
-        print_estimate(model, constraints, est)
+        estimate_and_print()
 
     return 0
 

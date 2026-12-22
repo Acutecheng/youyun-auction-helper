@@ -741,5 +741,145 @@ class ItemGuessTests(unittest.TestCase):
         self.assertIn("2,200,000", text)
 
 
+class BoostTests(unittest.TestCase):
+    """--boost 模式：基础估算之上叠加 C++ solver 的数量/总价校验。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.samples, cls.catalog = _load_real_data()
+        cls.model = learn_model(cls.samples, cls.catalog)
+        cls.items_path = ROOT / "Items.json"
+
+    def _estimate(self, pgr=12, **avgs):
+        constraints = new_constraints()
+        constraints["pgr"] = pgr
+        for color, value in avgs.items():
+            constraints["avgs"][color] = value
+        return constraints, estimate_from_model(self.model, constraints)
+
+    def test_count_is_feasible_filters_impossible_counts(self):
+        from predictor.boost import count_is_feasible
+
+        blue = sorted(set(self.catalog["blue"]["prices"]))
+        self.assertTrue(count_is_feasible(blue, 23188, 18))
+        self.assertFalse(count_is_feasible(blue, 23188, 12))
+        red = sorted(set(self.catalog["red"]["prices"]))
+        # 红色均价 882,748 在 n=2 时物品表凑不出来（最近的可达均价为 896,000）
+        self.assertFalse(count_is_feasible(red, 882748, 2))
+
+    def test_sum_windows_match_solver_semantics(self):
+        from predictor.boost import _sum_windows
+
+        self.assertEqual(_sum_windows(1100000, 2, ("EXACT",)), [(2200000, 2200000)])
+        self.assertEqual(_sum_windows(1100000, 2, ("FLOOR",)), [(2200000, 2200001)])
+        lo, hi = _sum_windows(1100000, 2, ("ROUND",))[0]
+        self.assertLessEqual(lo, 2200000)
+        self.assertGreaterEqual(hi, 2200000)
+
+    def test_boost_returns_count_and_value_suggestions(self):
+        from predictor.boost import boost_analyze
+
+        constraints, est = self._estimate()
+        result = boost_analyze(est, self.catalog, self.items_path)
+        for color in ("blue", "purple", "golden", "red"):
+            entry = result["colors"][color]
+            self.assertEqual(entry["status"], "ok", f"{color}: {entry['note']}")
+            self.assertIsNotNone(entry["suggested_count"])
+            self.assertIsNotNone(entry["suggested_avg"])
+            self.assertGreater(entry["suggested_value"], 0)
+            # 建议件数必须落在模型估计附近（默认 ±2）
+            self.assertLessEqual(abs(entry["suggested_count"] - entry["est_count"]), 2.5)
+        # 绿色数量估计≈0 → 直接判 0
+        self.assertEqual(result["colors"]["green"]["status"], "zero")
+        self.assertEqual(result["colors"]["green"]["suggested_count"], 0)
+        self.assertGreater(result["total_suggested_value"], 0)
+        self.assertGreater(result["total_suggested_count"], 0)
+
+    def test_boost_suggested_value_close_to_base_estimate(self):
+        from predictor.boost import boost_analyze
+
+        _, est = self._estimate()
+        result = boost_analyze(est, self.catalog, self.items_path)
+        # solver 只做小幅均价校正，总价量级应与基础模型一致（偏差 < 20%）
+        diff = abs(result["total_suggested_value"] - est["total_value"]) / est["total_value"]
+        self.assertLess(diff, 0.2)
+
+    def test_boost_respects_explicit_avg(self):
+        from predictor.boost import boost_analyze
+
+        # 给定红色均价 896,000（可由 2 件组合凑出）→ 偏移应为 0
+        constraints, est = self._estimate(red=896000)
+        result = boost_analyze(est, self.catalog, self.items_path)
+        red = result["colors"]["red"]
+        self.assertEqual(red["suggested_avg"], 896000)
+        self.assertEqual(red["avg_offset"], 0)
+        self.assertEqual(red["suggested_count"], 2)
+
+    def test_boost_infeasible_when_tolerance_too_small(self):
+        from predictor.boost import boost_analyze
+
+        _, est = self._estimate()
+        # 红色 882,748 在 ±0 容差、±0 件数下无解
+        result = boost_analyze(
+            est, self.catalog, self.items_path, window=0, max_offset=0.0
+        )
+        self.assertEqual(result["colors"]["red"]["status"], "infeasible")
+        self.assertIn("找不到", result["colors"]["red"]["note"])
+
+    def test_boost_max_solver_count_guard(self):
+        from predictor.boost import boost_analyze
+
+        _, est = self._estimate()
+        result = boost_analyze(est, self.catalog, self.items_path, max_solver_count=0)
+        # 所有候选都超过上限 → 不做 solver 校验，并说明原因
+        for color in ("blue", "purple", "golden", "red"):
+            entry = result["colors"][color]
+            self.assertEqual(entry["status"], "infeasible")
+            self.assertIn("上限", entry["note"])
+
+    def test_format_boost_output(self):
+        from predictor.boost import boost_analyze, format_boost
+
+        constraints, est = self._estimate()
+        text = format_boost(boost_analyze(est, self.catalog, self.items_path), constraints)
+        self.assertIn("Boost 模式", text)
+        self.assertIn("solver 建议总价", text)
+        self.assertIn("pgr=12", text)
+
+    def test_boost_cli_flag(self):
+        from predictor.cli import main
+
+        old_stdin = sys.stdin
+        sys.stdin = io.StringIO("pgr 12\nquit\n")
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                code = main(["--boost", "--color=never"])
+        finally:
+            sys.stdin = old_stdin
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("Boost 模式已开启", text)
+        self.assertIn("Boost 模式：C++ solver 辅助分析", text)
+        self.assertIn("solver 建议总价", text)
+        # 基础估算结果仍然输出
+        self.assertIn("基于权重模型的估算结果", text)
+
+    def test_default_mode_has_no_boost_output(self):
+        from predictor.cli import main
+
+        old_stdin = sys.stdin
+        sys.stdin = io.StringIO("pgr 12\nquit\n")
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                code = main(["--color=never"])
+        finally:
+            sys.stdin = old_stdin
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertNotIn("Boost 模式", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

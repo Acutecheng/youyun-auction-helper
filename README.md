@@ -2,7 +2,8 @@
 
 根据 `examples.jsonc` 样本数据集，在用户不断引入条件（pgr、各色数量范围、各色均价）时，
 预测绿（green）/蓝（blue）/紫（purple）/金（golden）/红（red）各色及综合（total）的数量与价值。
-纯 Python 标准库实现，无第三方依赖。
+主体为 Python 标准库实现，无第三方 Python 依赖；`--guess` 与 `--boost` 的
+物品组合求解调用 `solver/` 下的 C++ 扩展（pybind11，需先按下方说明构建）。
 
 ## 快速开始
 
@@ -19,6 +20,10 @@ python analyze.py --test-progressive=examples.jsonc
 # 按 Items.json 反推可能的物品组合：COLOR:AVG[:COUNT]
 python analyze.py --guess=red:1100000:1.8
 python analyze.py --guess=red:2293333:1.9
+
+# boost 模式：交互功能与默认相同，每次估算后追加 C++ solver 的数量/总价校验
+python analyze.py --boost
+python analyze.py --boost --boost-window=3 --boost-avg-tolerance=0.05
 
 # 留一法回测（汇总指标）
 python -m predictor.backtest
@@ -113,6 +118,45 @@ python analyze.py --guess=red:826667:1.9
 （2,480,000 的 3 件组合有 `[140000, 420000, 1920000]` 与 `[280000, 280000, 1920000]`，
 均价约 826,667）；因此 `2293333` 示例的结果是 6 件或 9 件，符合物品表约束。
 
+### `--boost` boost 模式（solver 辅助数量/总价估算）
+
+`python analyze.py --boost` 的基础功能（交互命令、约束、`explain`、`reset`、`reload`）
+与默认启动完全一致，只是**每次估算后**追加一段 `Boost 模式：C++ solver 辅助分析`：
+
+- 对每个颜色，基础模型给出估计数量 `n_est` 与单位均价 `a_est`；
+- 在 `n_est ± boost-window` 的候选件数里，从 `a_est ± boost-avg-tolerance`
+  范围内寻找物品表能真正凑出的“可达均价”，用 solver 枚举少量组合确认；
+- 按“件数偏移 + 0.5×均价偏移”打分，给出**建议件数、可达均价、均价偏移、建议总价**
+  与 solver 枚举到的组合个数；状态 `ok` / `infeasible` / `zero`。
+- 绿色数量估计≈0 时直接判 0，不做搜索。找不到可达解时用 yellow 提示，不会中断基础流程。
+
+可调参数（可写在命令行，也可以在交互中重新运行）：
+
+| 参数 | 默认 | 含义 |
+|---|---:|---|
+| `--boost-window` | 2 | 候选件数取 `n_est ± N` |
+| `--boost-avg-tolerance` | 0.02 | 可达均价允许偏离 `a_est` 的比例（±2%） |
+| `--boost-max-count` | 30 | solver 校验的最大件数，超过则跳过并提示 |
+
+示例（`pgr 12`）：
+
+```
+=== Boost 模式：C++ solver 辅助分析（数量/总价校验）===
+当前约束: pgr=12
+  基础模型总价: 3,328,421  solver 建议总价: 3,325,000  solver 建议数量合计: 30.0
+  搜索范围: 件数 ±2，均价 ±2.0%，取整规则 ROUND, TRUNC
+
+颜色              模型均价      数量估计     建议件数        可达均价        均价偏移      solver总价      状态
+blue          23,188     18.00       18      23,188           0       417,400      ok
+purple        74,361      6.74        7      74,371          10       520,600      ok
+golden       198,342      3.27        3     198,333           9       595,000      ok
+red          882,748      2.00        2     896,000      13,252     1,792,000      ok
+```
+
+> 说明：模型均价是样本统计量，未必恰好等于某个物品组合的均价（如红色 882,748
+> 在 2 件下凑不出，最近可达 896,000）。boost 只做小范围校正，建议总价与基础模型
+> 同量级；若希望“硬性”按某个均价猜测全部组合，用 `--guess`。
+
 ### 终端颜色
 
 CLI 输出带 ANSI 颜色语义：**grey** 极不重要（帮助、说明、参考值）、**cyan** 重要
@@ -143,6 +187,7 @@ predictor/
   cli.py                交互式命令行与输出展示
   backtest.py           留一法回测与误差报告（--test）
   progressive.py        渐进条件测试（--test-progressive）
+  boost.py              boost 模式：用 C++ solver 校验数量/总价估算
   itemguess.py          物品组合猜测的 Python 封装（调用 solver/ 的 C++ 扩展）
 tests/test_predictor.py 单元测试（标准库 unittest）
 solver/                 C++ 组合求解器（CMake + pybind11）
