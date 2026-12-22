@@ -28,7 +28,7 @@ from .data import (
     load_jsonc,
 )
 from .ansi import cyan, grey, red, set_color_mode, yellow
-from .boost import boost_analyze, format_boost
+from .boost import boost_analyze, format_boost, format_boost_table
 from .itemguess import SolverUnavailable, format_guess, guess_items
 from .model import (
     DEFAULT_KERNEL_BW,
@@ -287,7 +287,7 @@ def main(argv=None):
     parser.add_argument(
         "--boost",
         action="store_true",
-        help="boost 模式：基础功能不变，额外用 C++ solver 校验数量/总价估算",
+        help="boost 模式：基础功能不变，额外对已手动指定 avg 的颜色用 C++ solver 校验数量/总价",
     )
     parser.add_argument(
         "--boost-window",
@@ -397,7 +397,7 @@ def main(argv=None):
 
     if boost_enabled:
         print(yellow(
-            "Boost 模式已开启：每次估算会额外用 C++ solver 校验数量与总价。"
+            "Boost 模式已开启：仅对手动指定 avg 的颜色用 C++ solver 校验数量与总价。"
         ))
 
     constraints = new_constraints()
@@ -412,11 +412,13 @@ def main(argv=None):
                     est,
                     model.get("catalog") or {},
                     items_path,
+                    constraints=constraints,
                     window=args.boost_window,
                     max_offset=args.boost_avg_tol,
                     max_solver_count=args.boost_max_count,
                 )
                 print(format_boost(boost, constraints))
+                print(format_boost_table(boost, est))
             except SolverUnavailable as exc:
                 print(yellow(str(exc)))
             except Exception as exc:
@@ -433,7 +435,7 @@ def main(argv=None):
     print(grey("  reload        # 重新读取样本并重建模型"))
     print(grey("  exit / quit"))
     if boost_enabled:
-        print(grey("Boost: 每次估算后追加 C++ solver 的数量/总价校验（--boost-window / --boost-avg-tolerance / --boost-max-count 可调）"))
+        print(grey("Boost: 仅对已手动指定 avg 的颜色做 C++ solver 校验（--boost-window / --boost-avg-tolerance / --boost-max-count 可调）"))
     print(grey("颜色: green, blue, purple, golden, red"))
     print(grey("说明: 估算基于从样本学习到的核加权模型，不依赖样本精确匹配。"))
 

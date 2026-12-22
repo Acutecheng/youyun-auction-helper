@@ -742,7 +742,7 @@ class ItemGuessTests(unittest.TestCase):
 
 
 class BoostTests(unittest.TestCase):
-    """--boost 模式：基础估算之上叠加 C++ solver 的数量/总价校验。"""
+    """--boost 模式：仅对用户手动指定 avg 的颜色用 solver 校验数量/总价。"""
 
     @classmethod
     def setUpClass(cls):
@@ -776,52 +776,69 @@ class BoostTests(unittest.TestCase):
         self.assertLessEqual(lo, 2200000)
         self.assertGreaterEqual(hi, 2200000)
 
-    def test_boost_returns_count_and_value_suggestions(self):
+    def test_boost_skips_colors_without_manual_avg(self):
         from predictor.boost import boost_analyze
 
         constraints, est = self._estimate()
-        result = boost_analyze(est, self.catalog, self.items_path)
-        for color in ("blue", "purple", "golden", "red"):
+        result = boost_analyze(est, self.catalog, self.items_path, constraints=constraints)
+        for color in COLORS:
             entry = result["colors"][color]
-            self.assertEqual(entry["status"], "ok", f"{color}: {entry['note']}")
-            self.assertIsNotNone(entry["suggested_count"])
-            self.assertIsNotNone(entry["suggested_avg"])
-            self.assertGreater(entry["suggested_value"], 0)
-            # 建议件数必须落在模型估计附近（默认 ±2）
-            self.assertLessEqual(abs(entry["suggested_count"] - entry["est_count"]), 2.5)
-        # 绿色数量估计≈0 → 直接判 0
-        self.assertEqual(result["colors"]["green"]["status"], "zero")
-        self.assertEqual(result["colors"]["green"]["suggested_count"], 0)
-        self.assertGreater(result["total_suggested_value"], 0)
-        self.assertGreater(result["total_suggested_count"], 0)
+            self.assertFalse(entry["manual_avg"], color)
+            self.assertEqual(entry["status"], "skipped", color)
+            self.assertIsNone(entry["suggested_count"], color)
+            self.assertIsNone(entry["suggested_avg"], color)
+            self.assertIsNone(entry["suggested_value"], color)
+            self.assertIn("未手动指定均价", entry["note"])
+        self.assertEqual(result["total_suggested_value"], 0.0)
+        self.assertEqual(result["total_suggested_count"], 0.0)
 
-    def test_boost_suggested_value_close_to_base_estimate(self):
+    def test_boost_without_constraints_uses_price_source(self):
         from predictor.boost import boost_analyze
 
-        _, est = self._estimate()
+        # 不传 constraints 时按 est["price_source"] == "用户指定" 判定
+        _, est = self._estimate(red=896000)
         result = boost_analyze(est, self.catalog, self.items_path)
-        # solver 只做小幅均价校正，总价量级应与基础模型一致（偏差 < 20%）
-        diff = abs(result["total_suggested_value"] - est["total_value"]) / est["total_value"]
-        self.assertLess(diff, 0.2)
+        self.assertTrue(result["colors"]["red"]["manual_avg"])
+        self.assertEqual(result["colors"]["red"]["status"], "ok")
+        self.assertFalse(result["colors"]["blue"]["manual_avg"])
+        self.assertEqual(result["colors"]["blue"]["status"], "skipped")
 
-    def test_boost_respects_explicit_avg(self):
+    def test_boost_only_analyzes_manual_avg_colors(self):
         from predictor.boost import boost_analyze
 
-        # 给定红色均价 896,000（可由 2 件组合凑出）→ 偏移应为 0
+        # 只手动指定红色均价 → 仅红色走 solver，其余颜色跳过
         constraints, est = self._estimate(red=896000)
-        result = boost_analyze(est, self.catalog, self.items_path)
+        result = boost_analyze(est, self.catalog, self.items_path, constraints=constraints)
         red = result["colors"]["red"]
+        self.assertEqual(red["status"], "ok")
         self.assertEqual(red["suggested_avg"], 896000)
         self.assertEqual(red["avg_offset"], 0)
         self.assertEqual(red["suggested_count"], 2)
+        self.assertGreater(red["suggested_value"], 0)
+        for color in ("green", "blue", "purple", "golden"):
+            self.assertEqual(result["colors"][color]["status"], "skipped", color)
+        # 汇总只统计已分析颜色
+        self.assertEqual(result["total_suggested_count"], red["suggested_count"])
+        self.assertEqual(result["total_suggested_value"], red["suggested_value"])
+
+    def test_boost_multiple_manual_avgs(self):
+        from predictor.boost import boost_analyze
+
+        constraints, est = self._estimate(red=896000, golden=198333)
+        result = boost_analyze(est, self.catalog, self.items_path, constraints=constraints)
+        self.assertEqual(result["colors"]["red"]["status"], "ok")
+        self.assertEqual(result["colors"]["golden"]["status"], "ok")
+        self.assertEqual(result["colors"]["blue"]["status"], "skipped")
+        self.assertEqual(result["colors"]["purple"]["status"], "skipped")
 
     def test_boost_infeasible_when_tolerance_too_small(self):
         from predictor.boost import boost_analyze
 
-        _, est = self._estimate()
         # 红色 882,748 在 ±0 容差、±0 件数下无解
+        constraints, est = self._estimate(red=882748)
         result = boost_analyze(
-            est, self.catalog, self.items_path, window=0, max_offset=0.0
+            est, self.catalog, self.items_path, constraints=constraints,
+            window=0, max_offset=0.0,
         )
         self.assertEqual(result["colors"]["red"]["status"], "infeasible")
         self.assertIn("找不到", result["colors"]["red"]["note"])
@@ -829,24 +846,148 @@ class BoostTests(unittest.TestCase):
     def test_boost_max_solver_count_guard(self):
         from predictor.boost import boost_analyze
 
-        _, est = self._estimate()
-        result = boost_analyze(est, self.catalog, self.items_path, max_solver_count=0)
-        # 所有候选都超过上限 → 不做 solver 校验，并说明原因
-        for color in ("blue", "purple", "golden", "red"):
-            entry = result["colors"][color]
-            self.assertEqual(entry["status"], "infeasible")
-            self.assertIn("上限", entry["note"])
+        constraints, est = self._estimate(red=896000)
+        result = boost_analyze(
+            est, self.catalog, self.items_path, constraints=constraints,
+            max_solver_count=0,
+        )
+        # 候选件数超过上限 → 不做 solver 校验，并说明原因
+        entry = result["colors"]["red"]
+        self.assertEqual(entry["status"], "infeasible")
+        self.assertIn("上限", entry["note"])
+        self.assertEqual(result["colors"]["blue"]["status"], "skipped")
 
     def test_format_boost_output(self):
         from predictor.boost import boost_analyze, format_boost
 
-        constraints, est = self._estimate()
-        text = format_boost(boost_analyze(est, self.catalog, self.items_path), constraints)
+        constraints, est = self._estimate(red=896000)
+        text = format_boost(
+            boost_analyze(est, self.catalog, self.items_path, constraints=constraints),
+            constraints,
+        )
         self.assertIn("Boost 模式", text)
-        self.assertIn("solver 建议总价", text)
+        self.assertIn("solver 分析颜色: red", text)
         self.assertIn("pgr=12", text)
+        self.assertIn("skipped", text)
+
+    def test_format_boost_output_no_manual_avg(self):
+        from predictor.boost import boost_analyze, format_boost
+
+        constraints, est = self._estimate()
+        text = format_boost(
+            boost_analyze(est, self.catalog, self.items_path, constraints=constraints),
+            constraints,
+        )
+        self.assertIn("solver 分析颜色: 无", text)
+        self.assertIn("未手动指定均价", text)
+
+    def test_build_boost_table_uses_solver_suggestions(self):
+        from predictor.boost import boost_analyze, build_boost_table
+
+        constraints, est = self._estimate(red=896000)
+        boost = boost_analyze(
+            est, self.catalog, self.items_path, constraints=constraints
+        )
+        table = build_boost_table(boost, est)
+        rows = {row["color"]: row for row in table["rows"]}
+        self.assertEqual(len(table["rows"]), 5)
+        # 手动指定了 avg 的红色用 solver 建议值
+        self.assertEqual(rows["red"]["count"], boost["colors"]["red"]["suggested_count"])
+        self.assertEqual(rows["red"]["unit_price"], boost["colors"]["red"]["suggested_avg"])
+        self.assertEqual(rows["red"]["value"], boost["colors"]["red"]["suggested_value"])
+        self.assertEqual(rows["red"]["price_source"], "solver 校验")
+        # 未指定 avg 的蓝色回退到基础模型
+        self.assertEqual(rows["blue"]["count"], est["count"]["blue"])
+        self.assertEqual(rows["blue"]["unit_price"], est["unit_price"]["blue"])
+        self.assertNotEqual(rows["blue"]["price_source"], "solver 校验")
+        # 合计与各色求和一致，权重合计 100%
+        self.assertAlmostEqual(
+            table["total_value"],
+            sum(row["value"] for row in table["rows"]),
+            places=6,
+        )
+        self.assertAlmostEqual(
+            sum(row["value_weight"] for row in table["rows"]), 1.0, places=6
+        )
+        self.assertAlmostEqual(
+            table["total_count"], sum(row["count"] for row in table["rows"]), places=6
+        )
+
+    def test_build_boost_table_all_fallback_without_manual_avg(self):
+        from predictor.boost import boost_analyze, build_boost_table
+
+        constraints, est = self._estimate()
+        boost = boost_analyze(
+            est, self.catalog, self.items_path, constraints=constraints
+        )
+        table = build_boost_table(boost, est)
+        rows = {row["color"]: row for row in table["rows"]}
+        for color in COLORS:
+            self.assertEqual(rows[color]["count"], est["count"][color], color)
+            self.assertEqual(rows[color]["unit_price"], est["unit_price"][color], color)
+            self.assertEqual(rows[color]["value"], est["value"][color], color)
+            self.assertNotEqual(rows[color]["price_source"], "solver 校验", color)
+
+    def test_build_boost_table_falls_back_when_infeasible(self):
+        from predictor.boost import boost_analyze, build_boost_table
+
+        constraints, est = self._estimate(red=882748)
+        boost = boost_analyze(
+            est, self.catalog, self.items_path, constraints=constraints,
+            window=0, max_offset=0.0,
+        )
+        table = build_boost_table(boost, est)
+        rows = {row["color"]: row for row in table["rows"]}
+        # 红色在无容差时不可行 → 回退基础模型值
+        self.assertEqual(boost["colors"]["red"]["status"], "infeasible")
+        self.assertEqual(rows["red"]["count"], est["count"]["red"])
+        self.assertEqual(rows["red"]["value"], est["value"]["red"])
+        self.assertNotEqual(rows["red"]["price_source"], "solver 校验")
+
+    def test_format_boost_table_output(self):
+        from predictor.boost import boost_analyze, format_boost_table
+
+        constraints, est = self._estimate(red=896000)
+        text = format_boost_table(
+            boost_analyze(est, self.catalog, self.items_path, constraints=constraints),
+            est,
+        )
+        self.assertIn("Solver 辅助分析后的估算结果", text)
+        self.assertIn("solver 校验", text)
+        self.assertIn("仅对用户手动指定 avg", text)
+        self.assertIn("Solver 辅助估算总价", text)
+        self.assertIn("total", text)
+        self.assertIn("100.0%", text)
 
     def test_boost_cli_flag(self):
+        from predictor.cli import main
+
+        old_stdin = sys.stdin
+        sys.stdin = io.StringIO("pgr 12\nred avg 896000\nquit\n")
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                code = main(["--boost", "--color=never"])
+        finally:
+            sys.stdin = old_stdin
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("Boost 模式已开启", text)
+        self.assertIn("Boost 模式：C++ solver 辅助分析", text)
+        self.assertIn("solver 分析颜色: red", text)
+        # 基础估算结果仍然输出
+        self.assertIn("基于权重模型的估算结果", text)
+        # 单次输出后追加 solver 辅助分析后的表格
+        self.assertIn("Solver 辅助分析后的估算结果", text)
+        self.assertIn("Solver 辅助估算总价", text)
+        self.assertIn("solver 校验", text)
+        # 追加的表格位于 boost 分析之后
+        self.assertLess(
+            text.index("Boost 模式：C++ solver 辅助分析"),
+            text.index("Solver 辅助分析后的估算结果"),
+        )
+
+    def test_boost_cli_only_pgr_skips_all(self):
         from predictor.cli import main
 
         old_stdin = sys.stdin
@@ -859,11 +1000,11 @@ class BoostTests(unittest.TestCase):
             sys.stdin = old_stdin
         text = out.getvalue()
         self.assertEqual(code, 0)
-        self.assertIn("Boost 模式已开启", text)
-        self.assertIn("Boost 模式：C++ solver 辅助分析", text)
-        self.assertIn("solver 建议总价", text)
-        # 基础估算结果仍然输出
-        self.assertIn("基于权重模型的估算结果", text)
+        self.assertIn("solver 分析颜色: 无", text)
+        self.assertIn("未手动指定均价", text)
+        # 追加表格里没有任何颜色标为 solver 校验来源
+        table_part = text.split("Solver 辅助分析后的估算结果", 1)[1]
+        self.assertNotIn("solver 校验", table_part)
 
     def test_default_mode_has_no_boost_output(self):
         from predictor.cli import main

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""--boost 模式：在基础预测之上，用 C++ solver 辅助做数量估算与总价估算。
+"""--boost 模式：仅对用户手动指定 avg 的颜色，用 C++ solver 辅助数量/总价估算。
 
-基础模型给出每色的估计数量 n_est 与单位均价 a_est（二者都是从样本学到的统计量，
-不一定恰好对应物品表中某个真实组合）。solver 的价值在于它能回答“这个均价/件数
-到底能不能由若干件物品凑出来”。因此 boost 做的是“可行性校验”：
+基础模型给出每色的估计数量 n_est 与单位均价 a_est（a_est 可能来自样本统计，也可能
+来自用户手动指定的 avg）。solver 只在“均价/件数能由物品表凑出来”时有意义，因此
+boost 只对**用户手动指定了 avg 的颜色**做可行性校验，其余颜色直接跳过并回退到基础
+模型值：
 
   1. 在 n_est 附近取若干候选件数 n（默认 ±2）；
-  2. 对每个 n，从 a_est 开始按偏移量由小到大搜索一个“可达均价” a（该均价下 solver
-     确实能枚举出组合），搜索范围默认 ±2%；
-  3. 结合“件数偏离 n_est 的程度”和“可达均价偏离 a_est 的程度”给候选打分，取最优；
+  2. 对每个 n，从用户给定的 avg 开始按偏移量由小到大搜索一个“可达均价” a（该均价下
+     solver 确实能枚举出组合），搜索范围默认 ±2%；
+  3. 结合“件数偏离 n_est 的程度”和“可达均价偏离给定 avg 的程度”给候选打分，取最优；
   4. 用 solver 给出的可行组合总价中位数作为该色的建议总价。
 
 输出保留基础模型的结果，同时给出 solver 校验后的建议件数、可达均价、偏移与建议总价。
@@ -128,17 +129,25 @@ def boost_analyze(
     est,
     catalog,
     items_path,
+    constraints=None,
     window=DEFAULT_WINDOW,
     max_offset=DEFAULT_MAX_OFFSET,
     modes=BOOST_MODES,
     max_combos=2,
     max_solver_count=DEFAULT_MAX_SOLVER_COUNT,
 ):
-    """对基础估算结果做 solver 辅助分析，返回每色的建议件数/均价/总价与说明。"""
+    """对基础估算结果做 solver 辅助分析，返回每色的建议件数/均价/总价与说明。
+
+    只对**用户手动指定了 avg** 的颜色调用 solver：
+      - 传入 constraints 时以 ``constraints["avgs"][color] is not None`` 为准；
+      - 未传 constraints 时以 ``est["price_source"][color] == "用户指定"`` 为准。
+    其余颜色标记为 skipped，不做任何 solver 计算，表格回退到基础模型值。
+    """
     results = {}
     total_est_value = 0.0
     total_suggested_value = 0.0
     total_suggested_count = 0.0
+    analyzed = []
 
     for color in COLORS:
         avg = (est.get("unit_price") or {}).get(color)
@@ -146,20 +155,32 @@ def boost_analyze(
         est_value = (est.get("value") or {}).get(color, 0.0)
         total_est_value += est_value or 0.0
 
+        if constraints is not None:
+            manual_avg = (constraints.get("avgs") or {}).get(color) is not None
+        else:
+            manual_avg = (est.get("price_source") or {}).get(color) == "用户指定"
+
         entry = {
             "color": color,
             "avg": avg,
             "est_count": est_count,
             "est_value": est_value,
+            "manual_avg": bool(manual_avg),
             "suggested_count": None,
             "suggested_avg": None,
             "avg_offset": None,
             "avg_offset_pct": None,
             "suggested_value": None,
             "candidates": [],
+            "candidate_counts": [],
             "status": "skipped",
             "note": "",
         }
+
+        if not manual_avg:
+            entry["note"] = "未手动指定均价，跳过 solver 分析"
+            results[color] = entry
+            continue
 
         if not avg or est_count is None:
             entry["note"] = "缺少均价或数量估计"
@@ -269,8 +290,18 @@ def format_boost(boost, constraints=None):
     lines.append(
         grey(
             f"  基础模型总价: {boost['total_est_value']:,.0f}  "
-            f"solver 建议总价: {boost['total_suggested_value']:,.0f}  "
-            f"solver 建议数量合计: {boost['total_suggested_count']:.1f}"
+            f"已分析颜色建议总价: {boost['total_suggested_value']:,.0f}  "
+            f"已分析颜色建议数量合计: {boost['total_suggested_count']:.1f}"
+        )
+    )
+    analyzed = [
+        color for color in COLORS
+        if (boost["colors"].get(color) or {}).get("manual_avg")
+    ]
+    lines.append(
+        grey(
+            "  solver 分析颜色: "
+            + (", ".join(analyzed) if analyzed else "无（仅手动指定 avg 的颜色才分析）")
         )
     )
     lines.append(
@@ -299,7 +330,7 @@ def format_boost(boost, constraints=None):
             f"{color:<8}"
             f"{(entry.get('avg') or 0):>12,.0f}"
             f"{(entry.get('est_count') or 0):>10.2f}"
-            f"{str(entry.get('suggested_count', '-')):>9}"
+            f"{str(entry.get('suggested_count') if entry.get('suggested_count') is not None else '-'):>9}"
             f"{savg_text:>12}"
             f"{offset_text:>12}"
             f"{sval_text:>14}"
@@ -316,8 +347,124 @@ def format_boost(boost, constraints=None):
         note = entry.get("note")
         if not note:
             continue
-        if entry.get("status") == "ok":
+        if entry.get("status") == "skipped":
+            lines.append(grey(f"  {color}: {note}"))
+        elif entry.get("status") == "ok":
             lines.append(grey(f"  {color}: {note}"))
         elif entry.get("status") not in ("zero",):
             lines.append(yellow(f"  {color}: {note}"))
+    return "\n".join(lines)
+
+
+def build_boost_table(boost, est):
+    """把 solver 辅助分析结果整理成与基础估算表同构的表格数据。
+
+    只有 status=ok（即用户手动指定了 avg 且 solver 找到可行解）的颜色用 solver
+    建议的件数/可达均价/总价；其余颜色（未指定 avg 的 skipped、zero、infeasible）
+    回退到基础模型的估算值。
+    """
+    rows = []
+    total_count = 0.0
+    total_value = 0.0
+    for color in COLORS:
+        entry = boost["colors"].get(color) or {}
+        ok = entry.get("status") == "ok"
+        if ok:
+            count = float(entry["suggested_count"])
+            avg = entry.get("suggested_avg")
+            value = float(entry["suggested_value"])
+            source = "solver 校验"
+            cands = entry.get("candidates") or []
+            if cands:
+                count_range = (
+                    min(c["count"] for c in cands),
+                    max(c["count"] for c in cands),
+                )
+            else:
+                count_range = (None, None)
+        else:
+            count = float((est.get("count") or {}).get(color, 0.0) or 0.0)
+            avg = (est.get("unit_price") or {}).get(color)
+            value = float((est.get("value") or {}).get(color, 0.0) or 0.0)
+            source = (est.get("price_source") or {}).get(color, "-")
+            count_range = (est.get("count_range") or {}).get(color, (None, None))
+        rows.append({
+            "color": color,
+            "count": count,
+            "count_range": count_range,
+            "unit_price": avg,
+            "price_source": source,
+            "value": value,
+            "status": entry.get("status", "-"),
+        })
+        total_count += count
+        total_value += value
+
+    for row in rows:
+        row["value_weight"] = (row["value"] / total_value) if total_value else 0.0
+
+    return {
+        "rows": rows,
+        "total_count": total_count,
+        "total_value": total_value,
+        "total_unit_price": (total_value / total_count) if total_count else None,
+    }
+
+
+def format_boost_table(boost, est):
+    """打印“solver 辅助分析后的估算结果”表格（与基础估算表同列）。"""
+    from .ansi import cyan, grey
+    from .model import fmt_money, fmt_num, fmt_weight
+
+    table = build_boost_table(boost, est)
+    lines = []
+    lines.append(cyan("\n=== Solver 辅助分析后的估算结果 ==="))
+    lines.append(
+        grey(
+            "（仅对用户手动指定 avg 的颜色用 solver 建议值，其余回退到基础模型）"
+        )
+    )
+
+    header = (
+        f"{'颜色':<8}"
+        f"{'估计数量':>10}"
+        f"{'数量区间':>16}"
+        f"{'单位均价':>14}"
+        f"{'均价来源':>14}"
+        f"{'估计总价':>16}"
+        f"{'价值权重':>10}"
+    )
+    lines.append(grey("\n" + header))
+    lines.append(grey("-" * len(header)))
+
+    for row in table["rows"]:
+        low, high = row["count_range"]
+        lines.append(
+            f"{row['color']:<8}"
+            f"{fmt_num(row['count']):>10}"
+            f"{fmt_num(low) + '~' + fmt_num(high):>16}"
+            f"{fmt_money(row['unit_price']):>14}"
+            f"{row['price_source']:>14}"
+            f"{fmt_money(row['value']):>16}"
+            f"{fmt_weight(row['value_weight']):>10}"
+        )
+
+    lines.append(grey("-" * len(header)))
+    lines.append(
+        cyan(
+            f"{'total':<8}"
+            f"{fmt_num(table['total_count']):>10}"
+            f"{'-':>16}"
+            f"{fmt_money(table['total_unit_price']):>14}"
+            f"{'加权平均':>14}"
+            f"{fmt_money(table['total_value']):>16}"
+            f"{'100.0%':>10}"
+        )
+    )
+    lines.append(
+        cyan(
+            f"\nSolver 辅助估算总价: {fmt_money(table['total_value'])}"
+            f"  (基于 solver 建议件数 × 可达均价求和)"
+        )
+    )
     return "\n".join(lines)

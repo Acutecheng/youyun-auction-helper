@@ -1367,7 +1367,99 @@
                 "count": null,
                 "price": 1617000
             }
+        },
+        {
+            "pgr": 5,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 20,
+                "price": null
+            },
+            "purple": {
+                "count": 2,
+                "price": [106000, 102000]
+            },
+            "golden": {
+                "count": 3,
+                "price": [80000, 384000, 384000]
+            },
+            "red": {
+                "count": 0,
+                "price": 0
+            },
+            "total": {
+                "count": null,
+                "price": 1531000
+            }
+        },
+        {
+            "pgr": 4,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 22,
+                "price": null
+            },
+            "purple": {
+                "count": 2,
+                "price": [128000, 62400]
+            },
+            "golden": {
+                "count": 1,
+                "price": [158600]
+            },
+            "red": {
+                "count": 1,
+                "price": [896000]
+            },
+            "total": {
+                "count": null,
+                "price": 1810600
+            }
+        },
+        {
+            "pgr": 14,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 20,
+                "price": null
+            },
+            "purple": {
+                "count": 7,
+                "price": [60000, 80000, 96000, 44200, 60000, 128000, 106000]
+            },
+            "golden": {
+                "count": 5,
+                "price": [200000, 265000, 80000, 110500, 158600]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 304000]
+            },
+            "total": {
+                "count": null,
+                "price": 4041500
+            }
         }
+        // 问题: 蓝色估价均值偏低
+        // 分析1: 没有蓝色均值分布数据源
+        //   解决1: 收集蓝色价值列表数据
+        //     问题: 手动采集难度过高
+        //     解决: OCR 自动化
+        //   解决2: 使用 (total.price - [purple, golden, red].price) / blue.count,
+        //          辅以 items.json 分析分布情况进行训练
+        //     问题: 仅对 green.count == 0 场景可用
+        // 分析2: 蓝色本身分布随机性过大
+        //   解决1: 力大砖飞,采集更多数据
+        //     问题: 见 分析1.问题
     ]
 }
 
