@@ -1,0 +1,1423 @@
+{
+    // in Max-Mode: 
+    //   green == 0 always
+    // in Any:
+    //   `count == 0` <=> `price == 0`
+    //   total == green + blue + purple + golden + red
+    //   pgr == purple.count + golden.count + red.count
+
+    "name": "Max-Mode",
+    // Max-Mode 基于经验的猜测
+    // 仓库总价大概率>=200w，必定>=100w，
+    //        大概率<=700w, 必定<=1000w
+    "examples": [
+        {
+            "pgr": 27,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 9,
+                "price": null
+            },
+            "purple": {
+                "count": 20,
+                "price": null
+            },
+            "golden": {
+                "count": 5,
+                "price": [384000, 153400, 200000, 80000, 80000]
+            },
+            "red": {
+                "count": 2,
+                "price": [336000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 4757200
+            }
+        },
+        {
+            "pgr": 26,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 12,
+                "price": null
+            },
+            "purple": {
+                "count": 18,
+                "price": null
+            },
+            "golden": {
+                "count": 6,
+                "price": [265000, 384000, 160000, 120000, 134400, 196000]
+            },
+            "red": {
+                "count": 2,
+                "price": [533000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 5269300
+            }
+        },
+        {
+            "pgr": 7,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 18,
+                "price": null
+            },
+            "purple": {
+                "count": 4,
+                "price": [44200, 106000, 76000, 62400]
+            },
+            "golden": {
+                "count": 2,
+                "price": [158600, 256000]
+            },
+            "red": {
+                "count": 1,
+                "price": 1920000
+            },
+            "total": {
+                "count": null,
+                "price": 3041800
+            }
+        },
+        {
+            "pgr": 12,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 15,
+                "price": null
+            },
+            "purple": {
+                "count": 7,
+                "price": null
+            },
+            "golden": {
+                "count": 3,
+                "price": [316000, 188000, 158600]
+            },
+            "red": {
+                "count": 2,
+                "price": [140000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 3472300
+            }
+        },
+        {
+            "pgr": 8,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": null,
+                "price": null
+            },
+            "purple": {
+                "count": 5,
+                "price": [656000, 106000, 62400, 60000, 112000]
+            },
+            "golden": {
+                "count": 3,
+                "price": [120000, 265000, 384000]
+            },
+            "red": {
+                "count": 0,
+                "price": 0
+            },
+            "total": {
+                "count": null,
+                "price": null
+            }
+        },
+        {
+            "pgr": 12,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 16,
+                "price": null
+            },
+            "purple": {
+                "count": 7,
+                "price": null
+            },
+            "golden": {
+                "count": 3,
+                "price": [255000, 255000, 216000]
+            },
+            "red": {
+                "count": 2,
+                "price": [533000, 896000]
+            },
+            "total": {
+                "count": null,
+                "price": 3031400
+            }
+        },
+        {
+            "pgr": 21,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": null,
+                "price": null
+            },
+            "purple": {
+                "count": 8,
+                "price": null
+            },
+            "golden": {
+                "count": 8,
+                "price": [240000, 110500, 97500, 196000, 188000, 196000, 216000, 97500]
+            },
+            "red": {
+                "count": 5,
+                "price": [325000, 715000, 715000, 1920000, 715000]
+            },
+            "total": {
+                "count": null,
+                "price": 6774100
+            }
+        },
+        {
+            "pgr": 3,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 30,
+                "price": null
+            },
+            "purple": {
+                "count": 2,
+                "price": [35000, 35000]
+            },
+            "golden": {
+                "count": 0,
+                "price": 0
+            },
+            "red": {
+                "count": 1,
+                "price": [896000]
+            },
+            "total": {
+                "count": null,
+                "price": 1569800
+            }
+        },
+        {
+            "pgr": 8,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 23,
+                "price": null
+            },
+            "purple": {
+                "count": 4,
+                "price": [35000, 35000, 46800, 96000]
+            },
+            "golden": {
+                "count": 2,
+                "price": [80000, 196000]
+            },
+            "red": {
+                "count": 2,
+                "price": [180000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 3091200
+            }
+        },
+        {
+            "pgr": 22,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 12,
+                "price": null
+            },
+            "purple": {
+                "count": 10,
+                "price": null
+            },
+            "golden": {
+                "count": 8,
+                "price": [256000, 216000, 97500, 160000, 320000, 384000, 256000, 134400]
+            },
+            "red": {
+                "count": 4,
+                "price": [441600, 1920000, 336000, 247000]
+            },
+            "total": {
+                "count": null,
+                "price": 5901200
+            }
+        },
+        {
+            "pgr": 8,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 20,
+                "price": null
+            },
+            "purple": {
+                "count": 4,
+                "price": [128000, 76000, 44200, 80000]
+            },
+            "golden": {
+                "count": 2,
+                "price": [200000, 188000]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 247000]
+            },
+            "total": {
+                "count": null,
+                "price": 3374400
+            }
+        },
+        {
+            "pgr": 3,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 14,
+                "price": null
+            },
+            "purple": {
+                "count": 2,
+                "price": [44200, 96000]
+            },
+            "golden": {
+                "count": 0,
+                "price": 0
+            },
+            "red": {
+                "count": 1,
+                "price": [1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 2396700
+            }
+        },
+        {
+            "pgr": 14,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 17,
+                "price": null
+            },
+            "purple": {
+                "count": 8,
+                "price": null
+            },
+            "golden": {
+                "count": 4,
+                "price": [158600, 153400, 308000, 240000]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 420000]
+            },
+            "total": {
+                "count": null,
+                "price": null
+            }
+        },
+        {
+            "pgr": 11,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 25,
+                "price": null
+            },
+            "purple": {
+                "count": 5,
+                "price": [106000, 96000, 80000, 96000, 44200]
+            },
+            "golden": {
+                "count": 3,
+                "price": [200000, 240000, 121600]
+            },
+            "red": {
+                "count": 3,
+                "price": [100000, 100000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 3683500
+            }
+        },
+        {
+            "pgr": 7,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 16,
+                "price": null
+            },
+            "purple": {
+                "count": 3,
+                "price": [45600, 96000, 45600]
+            },
+            "golden": {
+                "count": 2,
+                "price": [121600, 121600]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 304000]
+            },
+            "total": {
+                "count": null,
+                "price": null
+            }
+        },
+        {
+            "pgr": 18,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": null,
+                "price": null
+            },
+            "purple": {
+                "count": 8,
+                "price": null
+            },
+            "golden": {
+                "count": 6,
+                "price": [265000, 255000, 153400, 316000, 153400, 97500]
+            },
+            "red": {
+                "count": 4,
+                "price": [140000, 1920000, 234000, 360000]
+            },
+            "total": {
+                "count": null,
+                "price": null
+            }
+        },
+        {
+            "pgr": 8,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 36,
+                "price": null
+            },
+            "purple": {
+                "count": 5,
+                "price": [62400, 128000, 80000, 112000]
+            },
+            "golden": {
+                "count": 3,
+                "price": [134400, 120000, 153400]
+            },
+            "red": {
+                "count": 0,
+                "price": 0
+            },
+            "total": {
+                "count": null,
+                "price": 1534000
+            }
+        },
+        {
+            "pgr": 8,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 32,
+                "price": null
+            },
+            "purple": {
+                "count": 5,
+                "price": [65600, 102000, 62400, 106000, 80000]
+            },
+            "golden": {
+                "count": 2,
+                "price": [256000, 120000]
+            },
+            "red": {
+                "count": 1,
+                "price": [420000]
+            },
+            "total": {
+                "count": null,
+                "price": 2019900
+            }
+        },
+        {
+            "pgr": 4,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 15,
+                "price": null
+            },
+            "purple": {
+                "count": 2,
+                "price": [102000, 80000]
+            },
+            "golden": {
+                "count": 2,
+                "price": [384000, 316000]
+            },
+            "red": {
+                "count": 0,
+                "price": 0
+            },
+            "total": {
+                "count": null,
+                "price": 1305000
+            }
+        },
+        {
+            "pgr": 7,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 16,
+                "price": null
+            },
+            "purple": {
+                "count": 3,
+                "price": [128000, 102000, 128000]
+            },
+            "golden": {
+                "count": 2,
+                "price": [158600, 80000]
+            },
+            "red": {
+                "count": 2,
+                "price": [454400, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 3365100
+            }
+        },
+        {
+            "pgr": 40,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 8,
+                "price": null
+            },
+            "purple": {
+                "count": 11,
+                "price": null
+            },
+            "golden": {
+                "count": 17,
+                "price": [
+                    97500,  200000, 256000, 134400,
+                    200000, 384000, 256000, 160000,
+                    121600, 216000, 153400, 320000,
+                    134400, 121600, 320000, 110500,
+                    188000
+                ]
+            },
+            "red": {
+                "count": 12,
+                "price": [
+                    454400, 180000, 304000, 304000, 360000,  100000, 
+                    247000, 338000, 325000, 441600, 1920000, 420000
+                ]
+            },
+            "total": {
+                "count": null,
+                "price": 9864600
+            }
+        },
+        {
+            "pgr": 4,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 18,
+                "price": null
+            },
+            "purple": {
+                "count": 2,
+                "price": [65600, 96000]
+            },
+            "golden": {
+                "count": 2,
+                "price": [256000, 384000]
+            },
+            "red": {
+                "count": 0,
+                "price": 0
+            },
+            "total": {
+                "count": null,
+                "price": 1223200
+            }
+        },
+        {
+            "pgr": 16,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 13,
+                "price": null
+            },
+            "purple": {
+                "count": 9,
+                "price": null
+            },
+            "golden": {
+                "count": 4,
+                "price": [265000, 320000, 158600, 308000]
+            },
+            "red": {
+                "count": 3,
+                "price": [360000, 896000, 234000]
+            },
+            "total": {
+                "count": null,
+                "price": 3559400
+            }
+        },
+        {
+            "pgr": 5,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 20,
+                "price": null
+            },
+            "purple": {
+                "count": 2,
+                "price": [128000, 80000]
+            },
+            "golden": {
+                "count": 3,
+                "price": [158600, 120000, 384000]
+            },
+            "red": {
+                "count": 0,
+                "price": 0
+            },
+            "total": {
+                "count": null,
+                "price": 1394800
+            }
+        },
+        {
+            "pgr": 11,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 25,
+                "price": null
+            },
+            "purple": {
+                "count": 5,
+                "price": [106000, 44200, 112000, 128000, 62400]
+            },
+            "golden": {
+                "count": 3,
+                "price": [158600, 216000, 80000]
+            },
+            "red": {
+                "count": 3,
+                "price": [1920000, 234000, 140000]
+            },
+            "total": {
+                "count": null,
+                "price": 3720600
+            }
+        },
+        // // golden 偏高
+        // // 暂时剔除
+        // {
+        //     "pgr": 31,
+        //     "green": {
+        //         "count": 0,
+        //         "price": 0
+        //     },
+        //     "blue": {
+        //         "count": 12,
+        //         "price": null
+        //     },
+        //     "purple": {
+        //         "count": 11,
+        //         "price": [
+        //             50400, 44200, 112000, 60000, 60000,
+        //             44200, 76000, 45600,  76000, 44200,
+        //             102000
+        //         ]
+        //     },
+        //     "golden": {
+        //         "count": 14,
+        //         "price": [
+        //             80000,  384000, 121600, 240000,
+        //             265000, 188000, 134400, 121600,
+        //             320000, 97500,  97500,  196000,
+        //             216000, 153400
+        //         ]
+        //     },
+        //     "red": {
+        //         "count": 5,
+        //         "price": [100000, 1920000, 234000, 336000, 180000]
+        //     },
+        //     "total": {
+        //         "count": null,
+        //         "price": 6660500
+        //     }
+        // },
+        {
+            "pgr": 13,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 22,
+                "price": null
+            },
+            "purple": {
+                "count": 7,
+                "price": [
+                    128000, 80000, 50400, 80000, 
+                    60000,  62400, 46800
+                ]
+            },
+            "golden": {
+                "count": 4,
+                "price": [153400, 308000, 320000, 110500]
+            },
+            "red": {
+                "count": 2,
+                "price": [338000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 4203200
+            }
+        },
+        {
+            "pgr": 29,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 12,
+                "price": null
+            },
+            "purple": {
+                "count": 20,
+                "price": null
+            },
+            "golden": {
+                "count": 6,
+                "price": [80000, 188000, 240000, 265000, 240000, 320000]
+            },
+            "red": {
+                "count": 3,
+                "price": [325000, 1920000, 533000]
+            },
+            "total": {
+                "count": null,
+                "price": 5821100
+            }
+        },
+        {
+            "pgr": 8,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 18,
+                "price": null
+            },
+            "purple": {
+                "count": 4,
+                "price": [80000, 80000, 65600, 45600]
+            },
+            "golden": {
+                "count": 2,
+                "price": [308000, 153400]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 180000]
+            },
+            "total": {
+                "count": null,
+                "price": 3227300
+            }
+        },
+        {
+            "pgr": 8,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 44,
+                "price": null
+            },
+            "purple": {
+                "count": 5,
+                "price": [62400, 45600, 44200, 44200, 65600]
+            },
+            "golden": {
+                "count": 2,
+                "price": [158600, 200000]
+            },
+            "red": {
+                "count": 1,
+                "price": [325000]
+            },
+            "total": {
+                "count": null,
+                "price": 1869300
+            }
+        },
+        {
+            "pgr": 14,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 16,
+                "price": null
+            },
+            "purple": {
+                "count": 6,
+                "price": [44200, 45600, 106000, 44200, 65600, 128000]
+            },
+            "golden": {
+                "count": 5,
+                "price": [153400, 80000, 265000, 188000, 196000]
+            },
+            "red": {
+                "count": 3,
+                "price": [180000, 741000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 4460600
+            }
+        },
+        {
+            "pgr": 12,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 16,
+                "price": null
+            },
+            "purple": {
+                "count": 6,
+                "price": [106000, 106000, 62400, 112000, 80000, 44200]
+            },
+            "golden": {
+                "count": 3,
+                "price": [110500, 308000, 240000]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 247000]
+            },
+            "total": {
+                "count": null,
+                "price": 3765800
+            }
+        },
+        {
+            "pgr": 8,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 35,
+                "price": null
+            },
+            "purple": {
+                "count": 5,
+                "price": [35000, 45600, 102000, 60000, 96000]
+            },
+            "golden": {
+                "count": 3,
+                "price": [256000, 384000, 384000]
+            },
+            "red": {
+                "count": 0,
+                "price": 0
+            },
+            "total": {
+                "count": null,
+                "price": 2157700
+            }
+        },
+        {
+            "pgr": 10,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 27,
+                "price": null
+            },
+            "purple": {
+                "count": 5,
+                "price": [45600, 50400, 65600, 96000, 45600]
+            },
+            "golden": {
+                "count": 3,
+                "price": [153400, 134400, 265000]
+            },
+            "red": {
+                "count": 2,
+                "price": [140000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 3521900
+            }
+        },
+        {
+            "pgr": 5,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 12,
+                "price": null
+            },
+            "purple": {
+                "count": 2,
+                "price": [112000, 62400]
+            },
+            "golden": {
+                "count": 1,
+                "price": [256000]
+            },
+            "red": {
+                "count": 2,
+                "price": [247000, 5760000]
+            },
+            "total": {
+                "count": null,
+                "price": 6693100
+            }
+        },
+        {
+            "pgr": 14,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": null,
+                "price": null
+            },
+            "purple": {
+                "count": 8,
+                "price": [
+                    106000, 50400,  62400, 112000,
+                    60000,  128000, 60000, 46800
+                ]
+            },
+            "golden": {
+                "count": 4,
+                "price": [316000, 121600, 200000, 320000]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 360000]
+            },
+            "total": {
+                "count": null,
+                "price": 4307900
+            }
+        },
+        {
+            "pgr": 34,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": null,
+                "price": null
+            },
+            "purple": {
+                "count": 25,
+                "price": null
+            },
+            "golden": {
+                "count": 7,
+                "price": [120000, 153400, 158600, 196000, 384000, 97500, 316000]
+            },
+            "red": {
+                "count": 3,
+                "price": [180000, 247000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 5904200
+            }
+        },
+        {
+            "pgr": 5,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 47,
+                "price": null
+            },
+            "purple": {
+                "count": 3,
+                "price": [50400, 46800, 80000]
+            },
+            "golden": {
+                "count": 2,
+                "price": [97500, 120000]
+            },
+            "red": {
+                "count": 0,
+                "price": 0
+            },
+            "total": {
+                "count": null,
+                "price": 1454400
+            }
+        },
+        {
+            "pgr": 24,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 10,
+                "price": null
+            },
+            "purple": {
+                "count": 17,
+                "price": null
+            },
+            "golden": {
+                "count": 5,
+                "price": [97500, 308000, 256000, 316000, 316000]
+            },
+            "red": {
+                "count": 2,
+                "price": [533000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 5193600
+            }
+        },
+        {
+            "pgr": 10,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 35,
+                "price": null
+            },
+            "purple": {
+                "count": 6,
+                "price": [96000, 112000, 35000, 35000, 44200, 45600]
+            },
+            "golden": {
+                "count": 3,
+                "price": [134400, 131600, 255000]
+            },
+            "red": {
+                "count": 0,
+                "price": 0
+            },
+            "total": {
+                "count": null,
+                "price": 1743500
+            }
+        },
+        {
+            "pgr": 23,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 9,
+                "price": null
+            },
+            "purple": {
+                "count": 16,
+                "price": null
+            },
+            "golden": {
+                "count": 3,
+                "price": [216000, 134400, 97500]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 140000]
+            },
+            "total": {
+                "count": null,
+                "price": 4123000
+            }
+        },
+        {
+            "pgr": 34,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 3,
+                "price": null
+            },
+            "purple": {
+                "count": 10,
+                "price": null
+            },
+            "golden": {
+                "count": 14,
+                "price": [
+                    196000, 121600, 121600, 200000,
+                    80000,  80000,  110500, 216000,
+                    240000, 200000, 97500,  240000,
+                    153400, 160000
+                ]
+            },
+            "red": {
+                "count": 10,
+                "price": [
+                    1920000, 420000, 360000, 304000, 180000,
+                    304000,  338000, 247000, 441600, 715000
+                ]
+            },
+            "total": {
+                "count": null,
+                "price": 8335600
+            }
+        },
+        {
+            "pgr": 15,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 17,
+                "price": null
+            },
+            "purple": {
+                "count": 9,
+                "price": null
+            },
+            "golden": {
+                "count": 4,
+                "price": [158600, 240000, 120000, 240000]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 336000]
+            },
+            "total": {
+                "count": null,
+                "price": 4097300
+            }
+        },
+        {
+            "pgr": 12,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 17,
+                "price": null
+            },
+            "purple": {
+                "count": 7,
+                "price": [80000, 80000, 106000, 106000, 80000, 76000, 44200]
+            },
+            "golden": {
+                "count": 3,
+                "price": [158600, 121600, 160000]
+            },
+            "red": {
+                "count": 2,
+                "price": [896000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 4222800
+            }
+        },
+        {
+            "pgr": 32,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 10,
+                "price": null
+            },
+            "purple": {
+                "count": 24,
+                "price": null
+            },
+            "golden": {
+                "count": 5,
+                "price": [134400, 120000, 120000, 97500, 134400]
+            },
+            "red": {
+                "count": 3,
+                "price": [1920000, 100000, 454400]
+            },
+            "total": {
+                "count": null,
+                "price": null
+            }
+        },
+        {
+            "pgr": 33,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 10,
+                "price": null
+            },
+            "purple": {
+                "count": 24,
+                "price": null
+            },
+            "golden": {
+                "count": 6,
+                "price": [216000, 158600, 255000, 110500, 110500, 255000]
+            },
+            "red": {
+                "count": 3,
+                "price": [234000, 741000, 1920000]
+            },
+            "total": {
+                "count": null,
+                "price": 6125200
+            }
+        },
+        {
+            "pgr": 8,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 22,
+                "price": null
+            },
+            "purple": {
+                "count": 4,
+                "price": [44200, 65600, 80000, 112000]
+            },
+            "golden": {
+                "count": 2,
+                "price": [160000, 158600]
+            },
+            "red": {
+                "count": 2,
+                "price": [1920000, 180000]
+            },
+            "total": {
+                "count": null,
+                "price": 3178500
+            }
+        },
+        {
+            "pgr": 10,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 27,
+                "price": null
+            },
+            "purple": {
+                "count": 5,
+                "price": [96000, 44200, 45600, 50400, 35000]
+            },
+            "golden": {
+                "count": 2,
+                "price": [153400, 121600]
+            },
+            "red": {
+                "count": 3,
+                "price": [1920000, 280000, 140000]
+            },
+            "total": {
+                "count": null,
+                "price": 3543100
+            }
+        }
+    ]
+}
+
+// 问题: 
+//   数据采集过于麻烦，需要 OCR 自动化。
+//   对于 OCR 自动化采集的数据，
+//   需要进行部分降权处理(避免OCR识别错误导致数据污染)
+
+// 需要添加：
+//   根据 items.json 和 特定颜色 物品 的可能价值 及 均价，分析可能的数量及总价
+//   如: 红色均价 1100000, 分析值在 1.8 左右，则可以直接猜测其为 [1920000, 280000]
+//   再如: 红色均价 2293333，分析值在 1.9 左右，但 3 结尾的均价，则数量一定是 3 的倍数(3n)
+//         则直接将分析值拉到 3 (3 是 3n 中最接近 1.9 的)，随后可以(大概可以)猜测其为 [1920000, 280000, 280000]
+//   对于非整除(以3结尾的均价，可能为截断或四射五入，同时考虑)
+
+/*
+// null 表示未统计
+// price -> int[] (价格列表)或 int (总价)
+
+// 注释整理:
+//   https://chat.deepseek.com/share/pycv578camh23ie51s
+
+模板:
+        {
+            "pgr": null,
+            "green": {
+                "count": null,
+                "price": null
+            },
+            "blue": {
+                "count": null,
+                "price": null
+            },
+            "purple": {
+                "count": null,
+                "price": null
+            },
+            "golden": {
+                "count": null,
+                "price": null
+            },
+            "red": {
+                "count": null,
+                "price": null
+            },
+            "total": {
+                "count": null,
+                "price": null
+            }
+        }
+
+Max-Mode 模板:
+        {
+            "pgr": null,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": null,
+                "price": null
+            },
+            "purple": {
+                "count": null,
+                "price": null
+            },
+            "golden": {
+                "count": null,
+                "price": null
+            },
+            "red": {
+                "count": null,
+                "price": null
+            },
+            "total": {
+                "count": null,
+                "price": null
+            }
+        }
+*/

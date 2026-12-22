@@ -1,0 +1,547 @@
+# -*- coding: utf-8 -*-
+"""predictor 包的单元测试（标准库 unittest）。"""
+
+from __future__ import annotations
+
+import io
+import statistics
+import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from predictor.data import (  # noqa: E402
+    COLORS,
+    PGR_COLORS,
+    build_catalog_stats,
+    build_samples,
+    load_catalog,
+    load_jsonc,
+    price_value,
+)
+from predictor.model import (  # noqa: E402
+    allocate_with_bounds,
+    classify_samples,
+    estimate_from_model,
+    explain_estimate,
+    fmt_range,
+    learn_model,
+    make_range,
+    merge_ranges,
+    new_constraints,
+    parse_number,
+    pgr_kernel,
+)
+
+
+def _load_real_data():
+    raw = load_jsonc(str(ROOT / "examples.jsonc"))
+    samples = build_samples(raw)
+    catalog = build_catalog_stats(load_catalog(str(ROOT / "Items.json")))
+    return samples, catalog
+
+
+class DataTests(unittest.TestCase):
+    def test_jsonc_comments(self):
+        raw = load_jsonc(str(ROOT / "examples.jsonc"))
+        self.assertIn("examples", raw)
+        self.assertEqual(raw["name"], "Max-Mode")
+
+    def test_price_value(self):
+        self.assertIsNone(price_value(None))
+        self.assertEqual(price_value(100), 100)
+        self.assertEqual(price_value([1, 2, 3]), 6)
+
+    def test_build_samples_shapes(self):
+        raw = {
+            "examples": [
+                {
+                    "pgr": None,
+                    "green": {"count": 0, "price": 0},
+                    "blue": {"count": 2, "price": None},
+                    "purple": {"count": 1, "price": [100]},
+                    "golden": {"count": 2, "price": [10, 20]},
+                    "red": {"count": 3, "price": [1, 2, 3]},
+                    "total": {"count": 8, "price": 136},
+                }
+            ]
+        }
+        samples = build_samples(raw)
+        s = samples[0]
+        self.assertEqual(s["pgr"], 6)
+        self.assertEqual(s["counts"]["blue"], 2)
+        self.assertEqual(s["values"]["purple"], 100)
+        self.assertEqual(s["prices"]["golden"], [10, 20])
+        self.assertEqual(s["total_price"], 136)
+        self.assertEqual(s["weight"], 1.0)
+        self.assertEqual(s["source"], "manual")
+
+    def test_source_and_weight(self):
+        raw = {
+            "examples": [
+                {"pgr": 3, "source": "ocr", "weight": 0.8},
+                {"pgr": 3, "weight": 0.25},
+                {"pgr": 3},
+            ]
+        }
+        samples = build_samples(raw)
+        self.assertAlmostEqual(samples[0]["weight"], 0.4)
+        self.assertAlmostEqual(samples[1]["weight"], 0.25)
+        self.assertAlmostEqual(samples[2]["weight"], 1.0)
+
+    def test_catalog_stats(self):
+        items = [
+            {"color": "red", "price": 10},
+            {"color": "red", "price": 20},
+            {"color": "blue", "price": 5},
+        ]
+        stats = build_catalog_stats(items)
+        self.assertEqual(stats["red"]["count"], 2)
+        self.assertEqual(stats["red"]["mean"], 15)
+        self.assertEqual(stats["blue"]["mean"], 5)
+        self.assertIsNone(stats["green"]["mean"])
+
+
+class ModelTests(unittest.TestCase):
+    def setUp(self):
+        self.samples, self.catalog = _load_real_data()
+
+    def test_fake_sample_excluded(self):
+        obs, excluded = classify_samples(self.samples, self.catalog)
+        excluded_indexes = {e["index"] for e in excluded}
+        self.assertIn(44, excluded_indexes)
+        self.assertEqual(len(obs), len(self.samples) - len(excluded))
+        self.assertTrue(any(e["pgr"] == 1770 for e in excluded))
+
+    def test_kernel_properties(self):
+        self.assertAlmostEqual(pgr_kernel(10, 10, 0.4), 1.0)
+        self.assertGreater(pgr_kernel(10, 10, 0.4), pgr_kernel(10, 20, 0.4))
+        self.assertGreater(pgr_kernel(10, 20, 0.4), pgr_kernel(10, 40, 0.4))
+        self.assertEqual(pgr_kernel(0, 10, 0.4), 0.0)
+        self.assertEqual(pgr_kernel(None, 10, 0.4), 0.0)
+
+    def test_model_learns_expected_unit_prices(self):
+        model = learn_model(self.samples, self.catalog)
+        self.assertEqual(model["unit_price_source"]["purple"], "样本明细均值")
+        self.assertEqual(model["unit_price_source"]["golden"], "样本明细均值")
+        self.assertEqual(model["unit_price_source"]["red"], "样本明细均值")
+        self.assertAlmostEqual(model["unit_price"]["blue"], 23188, delta=500)
+        self.assertEqual(model["unit_price"]["green"], 8320)
+
+    def test_blue_has_gb_constraint(self):
+        """pgr 越高，blue 的估计数量越低（核加权带来的制衡）。"""
+        model = learn_model(self.samples, self.catalog)
+        blues = []
+        for pgr in (3, 8, 12, 20, 27, 40):
+            constraints = new_constraints()
+            constraints["pgr"] = pgr
+            est = estimate_from_model(model, constraints)
+            blues.append(est["count"]["blue"])
+        # 整体趋势下降：高 pgr 的 blue 应小于低 pgr
+        self.assertLess(blues[-1], blues[0])
+        self.assertLess(blues[3], blues[0])
+        # pgr 成分之和等于 pgr
+        for pgr, est in zip((3, 8, 12), [estimate_from_model(model, {**new_constraints(), "pgr": p}) for p in (3, 8, 12)]):
+            total = sum(est["count"][c] for c in PGR_COLORS)
+            self.assertAlmostEqual(total, pgr, places=5)
+
+    def test_pgr_layer_less_pollution(self):
+        """高 pgr 条件下，golden/red 占比不应被低 pgr 样本抬高。
+
+        旧版用全局均值比例，低 pgr 样本的 golden/red 占比会污染高 pgr 估计；
+        核加权后高 pgr 附近的 golden 占比应低于全局样本比例。
+        """
+        model = learn_model(self.samples, self.catalog)
+        low = estimate_from_model(model, {**new_constraints(), "pgr": 5})
+        high = estimate_from_model(model, {**new_constraints(), "pgr": 40})
+        low_golden_ratio = low["count"]["golden"] / 5
+        high_golden_ratio = high["count"]["golden"] / 40
+        self.assertLess(high_golden_ratio, low_golden_ratio)
+        self.assertLess(high_golden_ratio, model["pgr_ratio"]["golden"])
+        self.assertLess(high["count"]["red"] / 40, model["pgr_ratio"]["red"])
+
+    def test_avg_constraint_overrides_price(self):
+        model = learn_model(self.samples, self.catalog)
+        constraints = new_constraints()
+        constraints["pgr"] = 8
+        constraints["avgs"]["blue"] = 25000
+        est = estimate_from_model(model, constraints)
+        self.assertEqual(est["unit_price"]["blue"], 25000)
+        self.assertEqual(est["price_source"]["blue"], "用户指定")
+        self.assertAlmostEqual(est["value"]["blue"], est["count"]["blue"] * 25000)
+
+    def test_count_constraint_clamps(self):
+        model = learn_model(self.samples, self.catalog)
+        constraints = new_constraints()
+        constraints["counts"]["blue"] = (0, 5)
+        est = estimate_from_model(model, constraints)
+        self.assertLessEqual(est["count"]["blue"], 5)
+        self.assertAlmostEqual(est["count"]["blue"], 5)
+
+    def test_pgr_and_count_bounds_infeasible(self):
+        model = learn_model(self.samples, self.catalog)
+        constraints = new_constraints()
+        constraints["pgr"] = 10
+        constraints["counts"]["purple"] = (0, 1)
+        constraints["counts"]["golden"] = (0, 1)
+        constraints["counts"]["red"] = (0, 1)
+        est = estimate_from_model(model, constraints)
+        self.assertFalse(est["feasible"])
+        self.assertTrue(est["pgr_message"])
+
+    def test_explain_outputs_conditions(self):
+        model = learn_model(self.samples, self.catalog)
+        constraints = new_constraints()
+        constraints["pgr"] = 8
+        est = estimate_from_model(model, constraints)
+        rows = explain_estimate(model, constraints, est)
+        text = "\n".join(rows)
+        self.assertIn("pgr=8", text)
+        self.assertIn("ESS", text)
+        self.assertIn("剔除", text)
+        self.assertIn("blue", text)
+
+    def test_confidence_levels(self):
+        model = learn_model(self.samples, self.catalog)
+        est8 = estimate_from_model(model, {**new_constraints(), "pgr": 8})
+        est_far = estimate_from_model(model, {**new_constraints(), "pgr": 120})
+        self.assertEqual(est8["confidence"], "高")
+        # 极端远处目标 ESS 会下降
+        self.assertLess(est_far["effective_n"], est8["effective_n"])
+
+
+class HelperTests(unittest.TestCase):
+    def test_parse_number(self):
+        self.assertEqual(parse_number("1,000"), 1000)
+        self.assertEqual(parse_number("2.5"), 2.5)
+
+    def test_range_helpers(self):
+        self.assertEqual(make_range("<", 5), (None, 4))
+        self.assertEqual(make_range(">=", 5), (5, None))
+        self.assertEqual(make_range("=", 5), (5, 5))
+        self.assertEqual(merge_ranges(2, None, None, 8), (2, 8))
+        self.assertEqual(fmt_range(2, 8), "[2, 8]")
+
+    def test_allocate_with_bounds(self):
+        alloc, ok = allocate_with_bounds(
+            10, ["a", "b"], {"a": 0.8, "b": 0.2}, {"a": (3, 4), "b": (0, 100)}
+        )
+        self.assertTrue(ok)
+        self.assertAlmostEqual(sum(alloc.values()), 10)
+        self.assertLessEqual(alloc["a"], 4)
+        self.assertGreaterEqual(alloc["a"], 3)
+
+    def test_allocate_infeasible(self):
+        alloc, ok = allocate_with_bounds(
+            10, ["a", "b"], {"a": 0.5, "b": 0.5}, {"a": (0, 1), "b": (0, 1)}
+        )
+        self.assertFalse(ok)
+
+
+class BacktestTests(unittest.TestCase):
+    def test_leave_one_out(self):
+        from predictor.backtest import backtest, format_backtest
+
+        samples, catalog = _load_real_data()
+        metrics = backtest(samples, catalog)
+        self.assertEqual(metrics["n_excluded"], 1)
+        self.assertEqual(metrics["n_valid"], len(samples) - 1)
+        self.assertIsNotNone(metrics["total_value_mae"])
+        self.assertLess(metrics["total_value_mae"], 2_000_000)
+        self.assertIsNotNone(metrics["count_mae"]["blue"])
+        text = format_backtest(metrics)
+        self.assertIn("留一法回测", text)
+        self.assertIn("剔除异常样本", text)
+
+    def test_deviation_rate(self):
+        from predictor.backtest import _deviation_rate
+
+        self.assertAlmostEqual(_deviation_rate(110, 100), 10.0)
+        self.assertAlmostEqual(_deviation_rate(90, 100), -10.0)
+        self.assertEqual(_deviation_rate(0, 0), 0.0)
+        self.assertIsNone(_deviation_rate(5, 0))
+        self.assertIsNone(_deviation_rate(5, None))
+
+    def test_sample_test_output(self):
+        from predictor.backtest import backtest, format_sample_test
+
+        samples, catalog = _load_real_data()
+        metrics = backtest(samples, catalog)
+        self.assertIn("details", metrics)
+        self.assertIn("pred_value", metrics["details"][0])
+        text = format_sample_test(metrics)
+        self.assertIn("样例测试", text)
+        self.assertIn("[#0] pgr=27", text)
+        self.assertIn("偏差率", text)
+        self.assertIn("预测 0.00/实际 0.00 (+0.0%)", text)
+        self.assertIn("综合  数量", text)
+        self.assertIn("异常剔除", text)
+        # 每个有效样例都有独立标题行
+        for row in metrics["details"]:
+            self.assertIn(f"[#{row['index']}]", text)
+
+    def test_test_flag_via_cli(self):
+        from predictor.cli import main
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--test=examples.jsonc"])
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("样例测试", text)
+        self.assertIn("[#0] pgr=27", text)
+        self.assertIn("综合", text)
+        # 非交互：不应出现约束提示符
+        self.assertNotIn("约束>", text)
+
+    def test_test_flag_missing_file(self):
+        from predictor.cli import main
+
+        out = io.StringIO()
+        err = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--test=no_such_file.jsonc"])
+        self.assertEqual(code, 1)
+        self.assertIn("找不到测试文件", err.getvalue())
+
+
+class CliTests(unittest.TestCase):
+    def _run(self, commands):
+        from predictor.cli import main
+
+        stdin = io.StringIO(commands + "\nquit\n")
+        old_stdin = sys.stdin
+        try:
+            sys.stdin = stdin
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = main([])
+        finally:
+            sys.stdin = old_stdin
+        return code, out.getvalue()
+
+    def test_cli_basic_flow(self):
+        code, out = self._run("pgr 8\nblue >= 20\npurple avg 80000\nreset\nexplain")
+        self.assertEqual(code, 0)
+        self.assertIn("已设置 pgr = 8", out)
+        self.assertIn("已更新 blue 的数量约束为", out)
+        self.assertIn("已设置 purple avg = 80,000", out)
+        self.assertIn("已重置所有约束", out)
+        self.assertIn("模型估计总价", out)
+        self.assertIn("剔除样本 #44", out)
+
+    def test_cli_conflicts_and_force(self):
+        code, out = self._run(
+            "pgr 8\npgr 9\nblue >= 20\nblue <= 10\nblue <= 10 -f\nblue >= 30"
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("冲突: 已有 pgr = 8", out)
+        self.assertIn("冲突: blue 当前约束为", out)
+        self.assertIn("已覆盖 blue 的数量约束", out)
+
+    def test_cli_invalid_input(self):
+        code, out = self._run("pgr abc\nblue ~ 5\npurple avg -1\nunknown 1")
+        self.assertEqual(code, 0)
+        self.assertIn("pgr 的 count 必须是整数", out)
+        self.assertIn("不支持的操作符: ~", out)
+        self.assertIn("avg 的 price 不能为负数", out)
+        self.assertIn("未知命令或颜色", out)
+
+    def test_cli_reload(self):
+        code, out = self._run("reload")
+        self.assertEqual(code, 0)
+        self.assertIn("已重新加载", out)
+
+
+class ProgressiveTests(unittest.TestCase):
+    def setUp(self):
+        self.samples, self.catalog = _load_real_data()
+        self.by_index = {s["index"]: s for s in self.samples}
+
+    def test_ladder_order_and_labels(self):
+        from predictor.progressive import build_condition_ladder
+
+        ladder = build_condition_ladder(self.by_index[2])
+        labels = [step["label"] for step in ladder]
+        self.assertTrue(labels[0].startswith("pgr = 7"))
+        self.assertIn("red >= 1", labels)
+        self.assertIn("golden >= 2", labels)
+        self.assertIn("purple >= 4", labels)
+        self.assertIn("blue >= 18", labels)
+        self.assertTrue(any("avg" in label for label in labels))
+        kinds = {step["kind"] for step in ladder}
+        self.assertIn("pgr", kinds)
+        self.assertIn("count_lb", kinds)
+        self.assertIn("avg", kinds)
+        self.assertIn("count_eq", kinds)
+        # 阶梯中条件逐步收紧：最后一个条件应含精确数量
+        self.assertEqual(ladder[-1]["constraints"]["counts"]["red"], (1, 1))
+
+    def test_ladder_skips_missing_fields(self):
+        from predictor.progressive import build_condition_ladder
+
+        sample = self.by_index[4]  # blue.count、total 均为 null
+        ladder = build_condition_ladder(sample)
+        labels = [step["label"] for step in ladder]
+        self.assertFalse(any(label.startswith("blue") for label in labels))
+        self.assertTrue(labels[0].startswith("pgr = 8"))
+
+    def test_avg_unit_of_sample(self):
+        from predictor.progressive import avg_unit_of_sample
+
+        sample = self.by_index[2]
+        self.assertAlmostEqual(avg_unit_of_sample(sample, "red"), 1_920_000)
+        self.assertAlmostEqual(avg_unit_of_sample(sample, "golden"), 207_300)
+        self.assertIsNone(avg_unit_of_sample(sample, "blue"))
+
+    def test_progressive_test_structure(self):
+        from predictor.progressive import progressive_test
+
+        result = progressive_test(self.samples, self.catalog)
+        self.assertEqual(result["n_excluded"], 1)
+        self.assertEqual(result["n_valid"], len(self.samples) - 1)
+        self.assertEqual(len(result["rows"]), result["n_valid"])
+        first = result["rows"][0]
+        self.assertEqual(first["index"], 0)
+        self.assertGreaterEqual(len(first["stages"]), 2)
+        # 第一个阶段一定是 pgr
+        self.assertEqual(first["stages"][0]["kind"], "pgr")
+        # 每条可测量样例行最终都应达标（精确数量阶段给出接近真值）
+        measurable = [r for r in result["rows"] if r.get("measurable")]
+        self.assertTrue(measurable)
+        self.assertTrue(all(r["first_ok_stage"] is not None for r in measurable))
+
+    def test_progressive_tolerance_controls_ok(self):
+        from predictor.progressive import progressive_test
+
+        loose = progressive_test(self.samples, self.catalog, tolerance=1_000.0)
+        strict = progressive_test(self.samples, self.catalog, tolerance=0.0)
+        self.assertTrue(all(r["first_ok_stage"] == 0 for r in loose["rows"] if r.get("measurable")))
+        # 严格容差下大多数样例应无法在早期达标（只允许极少数恰好精确命中）
+        reached_strict = [r for r in strict["rows"] if r.get("measurable") and r["first_ok_stage"] is not None]
+        self.assertLess(len(reached_strict), 5)
+
+    def test_progressive_output_text(self):
+        from predictor.progressive import format_progressive_test, progressive_test
+
+        result = progressive_test(self.samples, self.catalog)
+        text = format_progressive_test(result, "examples.jsonc")
+        self.assertIn("渐进条件测试", text)
+        self.assertIn("[#0] pgr=27", text)
+        self.assertIn("+red >= 2", text)
+        self.assertIn("达标情况", text)
+        self.assertIn("各阶段汇总", text)
+        self.assertIn("异常剔除", text)
+
+    def test_progressive_flag_via_cli(self):
+        from predictor.cli import main
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--test-progressive=examples.jsonc"])
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("渐进条件测试", text)
+        self.assertIn("[#0] pgr=27", text)
+        self.assertNotIn("约束>", text)
+
+    def test_progressive_flag_missing_file(self):
+        from predictor.cli import main
+
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = main(["--test-progressive=missing.jsonc"])
+        self.assertEqual(code, 1)
+        self.assertIn("找不到测试文件", err.getvalue())
+
+
+class ColorTests(unittest.TestCase):
+    def setUp(self):
+        from predictor.ansi import get_color_mode
+
+        self._old_mode = get_color_mode()
+
+    def tearDown(self):
+        from predictor.ansi import set_color_mode
+
+        set_color_mode(self._old_mode)
+
+    def test_ansi_codes(self):
+        from predictor.ansi import cyan, grey, red, set_color_mode, yellow
+
+        set_color_mode("always")
+        for fn, code in ((grey, "90"), (cyan, "36"), (yellow, "33"), (red, "31")):
+            text = fn("x")
+            self.assertEqual(text, f"\033[{code}mx\033[0m")
+
+    def test_never_disables_color(self):
+        from predictor.ansi import cyan, set_color_mode
+
+        set_color_mode("never")
+        self.assertEqual(cyan("x"), "x")
+
+    def test_auto_pipe_no_color(self):
+        from predictor.ansi import cyan, set_color_mode
+
+        set_color_mode("auto")
+        self.assertEqual(cyan("x"), "x")  # 捕获的 stdout 不是 TTY
+
+    def test_cli_color_always_emits_ansi_and_never_does_not(self):
+        from predictor.cli import main
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--color=always", "--test=examples.jsonc"])
+        self.assertEqual(code, 0)
+        self.assertIn("\033[", out.getvalue())
+
+        out2 = io.StringIO()
+        with redirect_stdout(out2):
+            code = main(["--color=never", "--test=examples.jsonc"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("\033[", out2.getvalue())
+
+    def test_interactive_cli_warning_and_error_colors(self):
+        from predictor.cli import main
+
+        old_stdin = sys.stdin
+        sys.stdin = io.StringIO("pgr 8\npgr 9\nblue ~ 5\nquit\n")
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                main(["--color=always"])
+        finally:
+            sys.stdin = old_stdin
+        text = out.getvalue()
+        # 冲突 = yellow
+        self.assertIn("\033[33m冲突: 已有 pgr = 8", text)
+        # 非法输入 = red
+        self.assertIn("\033[31m不支持的操作符: ~", text)
+        # 成功设置 = cyan
+        self.assertIn("\033[36m已设置 pgr = 8", text)
+
+    def test_print_model_uses_grey_for_help_lines(self):
+        from predictor.cli import print_model
+
+        samples, catalog = _load_real_data()
+        from predictor.model import learn_model
+
+        model = learn_model(samples, catalog)
+        from predictor.ansi import set_color_mode
+
+        set_color_mode("always")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            print_model(model)
+        text = out.getvalue()
+        self.assertIn("\033[90m", text)  # grey 说明行
+        self.assertIn("\033[36m", text)  # cyan 标题
+        self.assertIn("\033[33m", text)  # yellow 异常剔除
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

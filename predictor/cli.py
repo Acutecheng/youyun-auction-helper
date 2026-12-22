@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""交互式命令行界面（CLI）。
+
+命令语义与旧版 analyze.py 保持一致：
+    pgr <count>
+    <color> <</<=/>/>=/= <count> [-f/--force]
+    <color> avg <price> [-f/--force]
+    reset
+    reload
+    explain
+    exit / quit
+"""
+
+from __future__ import annotations
+
+import argparse
+import shlex
+import sys
+from pathlib import Path
+
+from .data import (
+    COLORS,
+    COLOR_ALIASES,
+    build_catalog_stats,
+    build_samples,
+    load_catalog,
+    load_jsonc,
+)
+from .ansi import cyan, grey, red, set_color_mode, yellow
+from .model import (
+    DEFAULT_KERNEL_BW,
+    explain_estimate,
+    estimate_from_model,
+    learn_model,
+    new_constraints,
+    merge_ranges,
+    make_range,
+    parse_number,
+    fmt_num,
+    fmt_money,
+    fmt_weight,
+    fmt_range,
+)
+
+
+# ---------------------------------------------------------------------------
+# 打印
+# ---------------------------------------------------------------------------
+
+def print_model(model):
+    print(cyan("\n=== 从样本学习到的权重模型 ==="))
+
+    header = (
+        f"{'颜色':<8}"
+        f"{'数量均值':>10}"
+        f"{'数量范围':>14}"
+        f"{'单位均价':>14}"
+        f"{'均价来源':>18}"
+    )
+    print(grey(header))
+    print(grey("-" * len(header)))
+
+    for color in COLORS:
+        obs = model["obs"]
+        vals = [
+            (o.get("counts") or {}).get(color)
+            for o in obs
+            if (o.get("counts") or {}).get(color) is not None
+        ]
+        count_range = f"{min(vals)}~{max(vals)}" if vals else "-"
+        print(
+            f"{color:<8}"
+            f"{fmt_num(model['count_mean'].get(color)):>10}"
+            f"{count_range:>14}"
+            f"{fmt_money(model['unit_price'].get(color)):>14}"
+            f"{model['unit_price_source'].get(color, '-'):>18}"
+        )
+
+    ratios = model.get("pgr_ratio") or {}
+    print(
+        grey(
+            f"\npgr 比例: "
+            f"purple={fmt_weight(ratios.get('purple'))}, "
+            f"golden={fmt_weight(ratios.get('golden'))}, "
+            f"red={fmt_weight(ratios.get('red'))}"
+        )
+    )
+    print(
+        grey(
+            f"total.price 样本均值: {fmt_money(model['total_price_mean'])}"
+            f"  中位数: {fmt_money(model['total_price_median'])}"
+        )
+    )
+    print(
+        grey(
+            f"有效样本: {len(model.get('obs') or [])} 条；"
+            f"剔除异常样本: {len(model.get('excluded') or [])} 条；"
+            f"核带宽 bw={model.get('kernel_bw', DEFAULT_KERNEL_BW)}"
+        )
+    )
+    for e in model.get("excluded") or []:
+        print(yellow(f"  剔除样本 #{e['index']} (pgr={e['pgr']}): {e['reason']}"))
+
+
+def print_estimate(model, constraints, est):
+    print(cyan("\n=== 基于权重模型的估算结果 ==="))
+
+    print(grey("当前约束:"))
+    print(grey(f"  pgr: {'= ' + str(constraints['pgr']) if constraints['pgr'] is not None else '无'}"))
+
+    count_parts = []
+    for color in COLORS:
+        low, high = constraints["counts"][color]
+        if low is not None or high is not None:
+            count_parts.append(f"{color} {fmt_range(low, high)}")
+    print(grey("  count: " + ("; ".join(count_parts) if count_parts else "无")))
+
+    avg_parts = []
+    for color in COLORS:
+        target = constraints["avgs"][color]
+        if target is not None:
+            avg_parts.append(f"{color} avg={fmt_money(target)}")
+    print(grey("  avg: " + ("; ".join(avg_parts) if avg_parts else "无")))
+
+    if est.get("pgr_message"):
+        print(yellow(est["pgr_message"]))
+
+    header = (
+        f"{'颜色':<8}"
+        f"{'估计数量':>10}"
+        f"{'数量区间':>16}"
+        f"{'单位均价':>14}"
+        f"{'均价来源':>14}"
+        f"{'估计总价':>16}"
+        f"{'价值权重':>10}"
+    )
+    print(grey("\n" + header))
+    print(grey("-" * len(header)))
+
+    for color in COLORS:
+        low, high = est["count_range"].get(color, (None, None))
+        print(
+            f"{color:<8}"
+            f"{fmt_num(est['count'][color]):>10}"
+            f"{fmt_num(low) + '~' + fmt_num(high):>16}"
+            f"{fmt_money(est['unit_price'][color]):>14}"
+            f"{est['price_source'][color]:>14}"
+            f"{fmt_money(est['value'][color]):>16}"
+            f"{fmt_weight(est['value_weight'][color]):>10}"
+        )
+
+    avg_unit = None
+    if est["total_count"] > 0:
+        avg_unit = est["total_value"] / est["total_count"]
+
+    print(grey("-" * len(header)))
+    print(
+        cyan(
+            f"{'total':<8}"
+            f"{fmt_num(est['total_count']):>10}"
+            f"{'-':>16}"
+            f"{fmt_money(avg_unit):>14}"
+            f"{'加权平均':>14}"
+            f"{fmt_money(est['total_value']):>16}"
+            f"{'100.0%':>10}"
+        )
+    )
+
+    print(
+        cyan(
+            f"\n模型估计总价: {fmt_money(est['total_value'])}"
+            f"  (基于颜色数量 × 单位均价求和)"
+        )
+    )
+    print(
+        grey(
+            f"样本 total.price 局部参考: {fmt_money(est.get('total_price_ref'))}"
+            f"  中位数参考: {fmt_money(est.get('total_price_ref_median'))}"
+            f"  有效样本量 ESS≈{est.get('effective_n', 0):.1f}"
+            f"  可信度: {est.get('confidence', '-')}"
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# 解析辅助（自带，避免依赖旧 analyze.py）
+# ---------------------------------------------------------------------------
+
+def _resolve_paths(base: Path, data_path: str, items_path: str):
+    data = Path(data_path)
+    if not data.is_absolute():
+        data = base / data
+    items = Path(items_path)
+    if not items.is_absolute():
+        items = base / items
+    return data, items
+
+
+def load_data_and_model(data_path: Path, items_path: Path, kernel_bw: float):
+    raw_data = load_jsonc(str(data_path))
+    samples = build_samples(raw_data)
+    catalog = None
+    if items_path.exists():
+        catalog = build_catalog_stats(load_catalog(str(items_path)))
+    model = learn_model(samples, catalog, kernel_bw=kernel_bw)
+    return samples, model
+
+
+def _resolve_existing(path_text: str, root: Path) -> Path:
+    """解析路径：先按当前目录，找不到再按项目根目录。"""
+    candidate = Path(path_text)
+    if candidate.is_absolute():
+        return candidate
+    cwd_candidate = (Path.cwd() / candidate).resolve()
+    if cwd_candidate.exists():
+        return cwd_candidate
+    return (root / candidate).resolve()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="样本预测工具（交互式）")
+    parser.add_argument("--data", default=None, help="样本数据路径 (默认 examples.jsonc)")
+    parser.add_argument("--items", default=None, help="物品表路径 (默认 Items.json)")
+    parser.add_argument("--bw", type=float, default=DEFAULT_KERNEL_BW, help="pgr 核带宽")
+    parser.add_argument(
+        "--test",
+        dest="test_data",
+        default=None,
+        metavar="FILE",
+        help="对指定样例文件做留一法测试，逐样例输出预测结果与偏差率后退出",
+    )
+    parser.add_argument(
+        "--test-progressive",
+        dest="test_progressive_data",
+        default=None,
+        metavar="FILE",
+        help="渐进条件测试：逐步引入样例自身已知条件，观察偏差收敛到 ±tol 以内",
+    )
+    parser.add_argument(
+        "--tol",
+        type=float,
+        default=10.0,
+        help="渐进条件测试的达标容差百分比（默认 10）",
+    )
+    parser.add_argument(
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="终端颜色：auto 仅 TTY 着色，always 强制，never 关闭（默认 auto）",
+    )
+    args = parser.parse_args(argv)
+    set_color_mode(args.color)
+
+    root = Path(__file__).resolve().parent.parent
+    items_arg = args.items if args.items is not None else str(root / "Items.json")
+    items_path = Path(items_arg).resolve()
+
+    if args.test_progressive_data is not None:
+        from .progressive import format_progressive_test, run_progressive_test
+
+        test_path = _resolve_existing(args.test_progressive_data, root)
+        if not test_path.exists():
+            print(red(f"错误: 找不到测试文件 {test_path}"), file=sys.stderr)
+            return 1
+        try:
+            result = run_progressive_test(
+                test_path, items_path, kernel_bw=args.bw, tolerance=args.tol
+            )
+        except Exception as e:
+            print(red(f"测试失败: {e}"), file=sys.stderr)
+            return 1
+        print(format_progressive_test(result, str(test_path)))
+        return 0
+
+    if args.test_data is not None:
+        from .backtest import format_sample_test, run_sample_test
+
+        test_path = _resolve_existing(args.test_data, root)
+        if not test_path.exists():
+            print(red(f"错误: 找不到测试文件 {test_path}"), file=sys.stderr)
+            return 1
+        try:
+            metrics, samples = run_sample_test(test_path, items_path, kernel_bw=args.bw)
+        except Exception as e:
+            print(red(f"测试失败: {e}"), file=sys.stderr)
+            return 1
+        print(format_sample_test(metrics, str(test_path)))
+        return 0
+
+    data_arg = args.data if args.data is not None else str(root / "examples.jsonc")
+    data_path = Path(data_arg).resolve()
+
+    if not data_path.exists():
+        print(red(f"错误: 找不到文件 {data_path}"), file=sys.stderr)
+        return 1
+
+    samples, model = load_data_and_model(data_path, items_path, args.bw)
+
+    print(cyan(f"已读取 {len(samples)} 条样本: {data_path}"))
+    print_model(model)
+
+    constraints = new_constraints()
+
+    print(grey("\n可用命令:"))
+    print(grey("  pgr <count>"))
+    print(grey("  <color> <</<=/>/>=/= <count> [-f/--force]"))
+    print(grey("  <color> avg <price> [-f/--force]"))
+    print(grey("  explain       # 解释当前估算所用的样本、权重与依据"))
+    print(grey("  reset"))
+    print(grey("  reload        # 重新读取样本并重建模型"))
+    print(grey("  exit / quit"))
+    print(grey("颜色: green, blue, purple, golden, red"))
+    print(grey("说明: 估算基于从样本学习到的核加权模型，不依赖样本精确匹配。"))
+
+    while True:
+        try:
+            line = input("\n约束> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print(grey("\n退出。"))
+            break
+
+        if not line:
+            continue
+
+        if line in ("exit", "quit"):
+            print(grey("退出。"))
+            break
+
+        try:
+            tokens = shlex.split(line)
+        except ValueError as e:
+            print(red(f"命令解析失败: {e}"))
+            continue
+
+        if not tokens:
+            continue
+
+        cmd = tokens[0].lower()
+
+        if cmd == "reload":
+            if not data_path.exists():
+                print(red(f"错误: 找不到文件 {data_path}"))
+                continue
+            try:
+                samples, model = load_data_and_model(data_path, items_path, args.bw)
+            except Exception as e:
+                print(red(f"重加载失败，保留旧模型: {e}"))
+                continue
+            constraints = new_constraints()
+            print(cyan(f"已重新加载 {len(samples)} 条样本，约束已重置。"))
+            print_model(model)
+            est = estimate_from_model(model, constraints)
+            print_estimate(model, constraints, est)
+            continue
+
+        if cmd == "reset":
+            constraints = new_constraints()
+            print(cyan("已重置所有约束，开始新一轮。"))
+            est = estimate_from_model(model, constraints)
+            print_estimate(model, constraints, est)
+            continue
+
+        if cmd == "explain":
+            est = estimate_from_model(model, constraints)
+            for row in explain_estimate(model, constraints, est):
+                print(grey("  " + row))
+            continue
+
+        force = False
+        filtered_tokens = []
+        for token in tokens:
+            if token in ("-f", "--force"):
+                force = True
+            else:
+                filtered_tokens.append(token)
+        tokens = filtered_tokens
+
+        if not tokens:
+            print(red("命令不完整。"))
+            continue
+
+        if cmd == "pgr":
+            if len(tokens) != 2:
+                print(grey("用法: pgr <count>"))
+                continue
+
+            try:
+                value = int(parse_number(tokens[1]))
+            except ValueError:
+                print(red("pgr 的 count 必须是整数。"))
+                continue
+
+            if value < 0:
+                print(red("pgr 的 count 不能为负数。"))
+                continue
+
+            if constraints["pgr"] is not None and constraints["pgr"] != value:
+                print(
+                    yellow(
+                        f"冲突: 已有 pgr = {constraints['pgr']}，"
+                        f"新输入 pgr = {value}。请使用 reset 重置。"
+                    )
+                )
+                continue
+
+            constraints["pgr"] = value
+            print(cyan(f"已设置 pgr = {value}"))
+
+            est = estimate_from_model(model, constraints)
+            print_estimate(model, constraints, est)
+            continue
+
+        color_key = cmd
+        if color_key not in COLOR_ALIASES:
+            print(red(f"未知命令或颜色: {tokens[0]}"))
+            continue
+
+        color = COLOR_ALIASES[color_key]
+
+        if len(tokens) < 2:
+            print(
+                grey(
+                    f"用法: {color} <</<=/>/>=/= <count> [-f] "
+                    f"或 {color} avg <price> [-f]"
+                )
+            )
+            continue
+
+        if tokens[1].lower() == "avg":
+            if len(tokens) != 3:
+                print(grey(f"用法: {color} avg <price> [-f/--force]"))
+                continue
+
+            try:
+                target = parse_number(tokens[2])
+            except ValueError:
+                print(red("avg 的 price 必须是数字。"))
+                continue
+
+            if target < 0:
+                print(red("avg 的 price 不能为负数。"))
+                continue
+
+            old_target = constraints["avgs"][color]
+
+            if old_target is not None and abs(old_target - target) > 1e-9:
+                if not force:
+                    print(
+                        yellow(
+                            f"冲突: {color} 已有 avg = {fmt_money(old_target)}，"
+                            f"新输入 avg = {fmt_money(target)}。"
+                            f"使用 -f/--force 可覆盖。"
+                        )
+                    )
+                    continue
+
+                print(
+                    yellow(
+                        f"已覆盖 {color} 的均价目标: "
+                        f"{fmt_money(old_target)} -> {fmt_money(target)}"
+                    )
+                )
+
+            constraints["avgs"][color] = target
+            print(cyan(f"已设置 {color} avg = {fmt_money(target)}"))
+
+            est = estimate_from_model(model, constraints)
+            print_estimate(model, constraints, est)
+            continue
+
+        if len(tokens) != 3:
+            print(grey(f"用法: {color} <</<=/>/>=/= <count> [-f/--force]"))
+            continue
+
+        op = tokens[1]
+
+        if op not in ("<", "<=", ">", ">=", "="):
+            print(red(f"不支持的操作符: {op}"))
+            continue
+
+        try:
+            count = int(parse_number(tokens[2]))
+        except ValueError:
+            print(red("count 必须是整数。"))
+            continue
+
+        if count < 0:
+            print(red("count 不能为负数。"))
+            continue
+
+        new_low, new_high = make_range(op, count)
+        old_low, old_high = constraints["counts"][color]
+
+        if force:
+            constraints["counts"][color] = (new_low, new_high)
+            print(
+                cyan(
+                    f"已覆盖 {color} 的数量约束: "
+                    f"{fmt_range(old_low, old_high)} -> "
+                    f"{fmt_range(new_low, new_high)}"
+                )
+            )
+        else:
+            merged_low, merged_high = merge_ranges(
+                old_low, old_high, new_low, new_high
+            )
+
+            conflict = (
+                merged_low is not None
+                and merged_high is not None
+                and merged_low > merged_high
+            )
+
+            if conflict:
+                print(
+                    yellow(
+                        f"冲突: {color} 当前约束为 {fmt_range(old_low, old_high)}，"
+                        f"新约束为 {color} {op} {count}。"
+                        f"使用 -f/--force 可覆盖该颜色的旧数量约束。"
+                    )
+                )
+                continue
+
+            constraints["counts"][color] = (merged_low, merged_high)
+            print(
+                cyan(
+                    f"已更新 {color} 的数量约束为: "
+                    f"{fmt_range(merged_low, merged_high)}"
+                )
+            )
+
+        est = estimate_from_model(model, constraints)
+        print_estimate(model, constraints, est)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
