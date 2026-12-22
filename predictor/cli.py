@@ -28,7 +28,7 @@ from .data import (
     load_jsonc,
 )
 from .ansi import cyan, grey, red, set_color_mode, yellow
-from .itemguess import format_guess, guess_items
+from .itemguess import SolverUnavailable, format_guess, guess_items
 from .model import (
     DEFAULT_KERNEL_BW,
     explain_estimate,
@@ -255,7 +255,33 @@ def main(argv=None):
         dest="guess_spec",
         default=None,
         metavar="COLOR:AVG[:COUNT]",
-        help="按物品表反推可能组合，如 --guess=red:1100000:1.8；也支持 --guess=red:1100000",
+        help="按物品表反推可能组合（C++ solver），如 --guess=red:1100000:1.8",
+    )
+    parser.add_argument(
+        "--modes",
+        default=None,
+        metavar="M1,M2",
+        help="guess 的取整规则，逗号分隔：EXACT,FLOOR,CEIL,ROUND,TRUNC（默认 ROUND,TRUNC）",
+    )
+    parser.add_argument(
+        "--max-combos",
+        dest="max_combos",
+        type=int,
+        default=10,
+        help="guess 最多返回的组合数（默认 10；<=0 不限制）",
+    )
+    parser.add_argument(
+        "--max-len",
+        dest="max_len",
+        type=int,
+        default=None,
+        help="guess 的数量搜索上限（默认交给 solver：ceil(may_count)+10）",
+    )
+    parser.add_argument(
+        "--may-count-is-min",
+        dest="may_count_is_min",
+        action="store_true",
+        help="guess 中将数量分析值视为下界（对应 solver 的 may_count_is_min）",
     )
     args = parser.parse_args(argv)
     set_color_mode(args.color)
@@ -282,8 +308,19 @@ def main(argv=None):
         if not items_path.exists():
             print(red(f"错误: 找不到物品表 {items_path}"), file=sys.stderr)
             return 1
-        catalog = build_catalog_stats(load_catalog(str(items_path)))
-        print(format_guess(guess_items(catalog, color, avg=avg, est_count=est_count)))
+        try:
+            result = guess_items(
+                items_path, color, avg=avg, est_count=est_count,
+                modes=args.modes, max_combinations=args.max_combos,
+                max_len=args.max_len, may_count_is_min=args.may_count_is_min,
+            )
+        except SolverUnavailable as exc:
+            print(red(str(exc)), file=sys.stderr)
+            return 1
+        except Exception as exc:
+            print(red(f"组合猜测失败: {exc}"), file=sys.stderr)
+            return 1
+        print(format_guess(result))
         return 0
 
     if args.test_progressive_data is not None:
@@ -451,10 +488,6 @@ def main(argv=None):
 
         if len(tokens) >= 2 and tokens[1].lower() == "guess":
             # <color> guess [avg] [count]
-            catalog = model.get("catalog") or {}
-            if not catalog:
-                print(yellow("没有物品表，无法推测物品组合（请确认 Items.json 存在）。"))
-                continue
             avg = None
             est_count = None
             try:
@@ -465,10 +498,21 @@ def main(argv=None):
             except ValueError:
                 print(red(f"用法: {color} guess [avg] [count]"))
                 continue
-            if len(tokens) > 4:
+            if len(tokens) > 4 or avg is None:
                 print(red(f"用法: {color} guess [avg] [count]"))
                 continue
-            result = guess_items(catalog, color, avg=avg, est_count=est_count)
+            try:
+                result = guess_items(
+                    items_path, color, avg=avg, est_count=est_count,
+                    modes=args.modes, max_combinations=args.max_combos,
+                    max_len=args.max_len, may_count_is_min=args.may_count_is_min,
+                )
+            except SolverUnavailable as exc:
+                print(red(str(exc)))
+                continue
+            except Exception as exc:
+                print(red(f"组合猜测失败: {exc}"))
+                continue
             print(format_guess(result))
             continue
 

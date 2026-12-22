@@ -1340,6 +1340,33 @@
                 "count": null,
                 "price": 3543100
             }
+        },
+        {
+            "pgr": 5,
+            "green": {
+                "count": 0,
+                "price": 0
+            },
+            "blue": {
+                "count": 20,
+                "price": null
+            },
+            "purple": {
+                "count": 3,
+                "price": [35000, 45600, 96000]
+            },
+            "golden": {
+                "count": 1,
+                "price": [256000]
+            },
+            "red": {
+                "count": 1,
+                "price": [741000]
+            },
+            "total": {
+                "count": null,
+                "price": 1617000
+            }
         }
     ]
 }

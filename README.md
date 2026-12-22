@@ -23,7 +23,7 @@ python analyze.py --guess=red:2293333:1.9
 # 留一法回测（汇总指标）
 python -m predictor.backtest
 
-# 单元测试
+# 单元测试（含 --guess 的 C++ solver 测试；需先构建 solver/build）
 python -m unittest discover -s tests -v
 ```
 
@@ -58,34 +58,60 @@ pgr → red >= → purple avg → golden >= → golden avg → red avg
 
 样例里缺失的字段会跳过（如 blue.price 恒为 null 不会出现 blue avg 条件）。
 
-### `--guess=COLOR:AVG[:COUNT]` 物品组合猜测
+### `--guess=COLOR:AVG[:COUNT]` 物品组合猜测（C++ solver 实现）
 
-结合 `Items.json` 的物品价格表与给定的均价/数量分析值，反推可能的物品数量与组合：
+结合 `Items.json` 的物品价格表与给定的均价/数量分析值，反推可能的物品组合。
+具体计算由 [`solver/`](solver/) 下的 C++ 实现完成（pybind11 提供 Python 绑定），
+本项目的 [`predictor/itemguess.py`](predictor/itemguess.py) 只负责加载扩展与展示结果。
 
-- **均价 → 数量倍数提示**：若均价是 `总价 / n` 的四舍五入/截断结果（如 `2293333 ≈ 6880000/3`），
-  则数量应为 n 的倍数。若模型给出的分析值不是 n 的倍数，会被“拉”到最近的倍数
-  （如 1.9 → 3），再进行组合搜索。
-- **总价区间**：给定数量 n 与均价，总价落在 `[n*avg - n/2, n*avg + n)`，同时覆盖四舍五入与截断。
-- **组合搜索**：在该颜色的物品价格表中搜索可重复组合（multiset），按与目标总价的接近程度输出；
-  精确区间无解时逐级放宽容差并标注。
+C++ 扩展需要先构建（产物在 `solver/build/`）：
 
-示例：
+```powershell
+cmake -S solver -B solver/build -G "MinGW Makefiles" -DCMAKE_CXX_COMPILER=C:/Dev/LLVM/bin/clang++.exe
+cmake --build solver/build
+```
+
+用法：
 
 ```
 python analyze.py --guess=red:1100000:1.8
-  → 候选数量 n=2，目标总价≈2,200,000
-      [280,000, 1,920,000] 合计 2,200,000 偏差 +0.0%
+python analyze.py --guess=red:2293333:1.9
+python analyze.py --guess=red:826667:1.9
+
+# 可选参数
+--modes=ROUND,TRUNC     取整规则（EXACT/FLOOR/CEIL/ROUND/TRUNC，默认 ROUND,TRUNC）
+--max-combos=10         最多返回组合数（默认 10；<=0 不限制）
+--max-len=12            数量搜索上限（默认交给 solver：ceil(may_count)+10）
+--may-count-is-min      把数量分析值视为下界（对应 solver 的 may_count_is_min）
+```
+
+- 均价取整后作为目标平均 `avg`；数量分析值作为 `may_count`。
+- 可行组合需满足：其平均值在至少一种给定取整规则下等于 `avg`，元素来自该颜色的物品价格表、可重复、非降序。
+- 输出按数量 n 分组；`可行长度 [...] 均为 d 的倍数` 一行是从结果中统计出的所有可行长度的最大公约数。
+- 返回数量达到上限时标注“结果被截断”。
+
+示例（默认 ROUND+TRUNC，max-combos=10）：
+
+```
+python analyze.py --guess=red:1100000:1.8
+  目标均价: 1,100,000   数量分析值: 1.8
+  n=2  [280,000, 1,920,000] 合计 2,200,000 均价 1,100,000.0
+  返回 10 个组合（已达上限 10，结果被截断）
 
 python analyze.py --guess=red:2293333:1.9
-  均价 2,293,333 × 3 ≈ 6,879,999（整100），提示数量可能为 3 的倍数
-  → 候选数量 n=3，目标总价≈6,879,999（近似匹配，容差 2%）
-      [234,000, 896,000, 5,760,000] 合计 6,890,000 偏差 +0.1%
+  可行长度 [6, 9] 均为 3 的倍数
+  n=6  [304,000, 325,000, 715,000, 896,000, 5,760,000, 5,760,000] 合计 13,760,000
+
+python analyze.py --guess=red:826667:1.9
+  可行长度 [3, 6] 均为 3 的倍数
+  n=3  [140,000, 420,000, 1,920,000] 合计 2,480,000
+       [280,000, 280,000, 1,920,000] 合计 2,480,000
 ```
 
 交互模式中也可用 `<color> guess [avg] [count]`，例如 `red guess 826667 1.9`。
 注意：`Items.json` 中并不存在 `1920000 + 280000 + 280000` = 6,880,000 的 3 件组合
 （2,480,000 的 3 件组合有 `[140000, 420000, 1920000]` 与 `[280000, 280000, 1920000]`，
-均价约 826,667）；因此 `2293333` 示例会被标为近似匹配，这是物品表约束下的真实结果。
+均价约 826,667）；因此 `2293333` 示例的结果是 6 件或 9 件，符合物品表约束。
 
 ### 终端颜色
 
@@ -117,8 +143,9 @@ predictor/
   cli.py                交互式命令行与输出展示
   backtest.py           留一法回测与误差报告（--test）
   progressive.py        渐进条件测试（--test-progressive）
-  itemguess.py          物品组合猜测（--guess）
+  itemguess.py          物品组合猜测的 Python 封装（调用 solver/ 的 C++ 扩展）
 tests/test_predictor.py 单元测试（标准库 unittest）
+solver/                 C++ 组合求解器（CMake + pybind11）
 ```
 
 ## 算法说明

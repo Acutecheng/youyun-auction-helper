@@ -558,88 +558,103 @@ class ColorTests(unittest.TestCase):
 
 
 class ItemGuessTests(unittest.TestCase):
+    """物品组合猜测：走 C++ solver（solver/build/slover*.pyd）。"""
+
     def setUp(self):
-        from predictor.data import build_catalog_stats, load_catalog
+        self.items_path = ROOT / "Items.json"
 
-        self.catalog = build_catalog_stats(load_catalog(str(ROOT / "Items.json")))
+    def test_solver_available(self):
+        from predictor.itemguess import _load_slover
 
-    def test_price_pool(self):
-        from predictor.itemguess import price_pool
+        slover = _load_slover()
+        self.assertTrue(hasattr(slover, "Solver"))
+        self.assertTrue(hasattr(slover, "Mode"))
 
-        red = price_pool(self.catalog, "red")
-        self.assertIn(1920000, red)
-        self.assertIn(280000, red)
-        self.assertEqual(red, sorted(set(red)))
+    def test_normalize_modes(self):
+        from predictor.itemguess import normalize_modes
 
-    def test_divisibility_hint(self):
-        from predictor.itemguess import count_divisibility_hint
-
-        div, hint = count_divisibility_hint(2293333)
-        self.assertEqual(div, 3)
-        self.assertIn("3 的倍数", hint)
-
-        div, hint = count_divisibility_hint(826667)
-        self.assertEqual(div, 3)
-
-        # 整百均价不应给出倍数暗示
-        self.assertEqual(count_divisibility_hint(1100000)[0], 1)
-        self.assertEqual(count_divisibility_hint(1920000)[0], 1)
-
-    def test_sum_window_covers_rounding_and_truncation(self):
-        from predictor.itemguess import sum_window
-
-        lo, hi = sum_window(1100000, 2)
-        self.assertLessEqual(lo, 2200000)
-        self.assertGreaterEqual(hi, 2200000)
-        # 截断情况：平均价 2,293,333 表示总价 ≈ 6,880,000 附近
-        lo, hi = sum_window(2293333, 3)
-        self.assertLessEqual(lo, 6880000)
-        self.assertGreaterEqual(hi, 6880000)
+        self.assertEqual(normalize_modes(None), ["ROUND", "TRUNC"])
+        self.assertEqual(normalize_modes("round,trunc"), ["ROUND", "TRUNC"])
+        self.assertEqual(normalize_modes(["EXACT", "Floor"]), ["EXACT", "FLOOR"])
+        with self.assertRaises(ValueError):
+            normalize_modes(["NOT_A_MODE"])
 
     def test_example_average_1100000_est_1_8(self):
-        """用户示例 1：红色均价 1,100,000、分析值 1.8 → [1920000, 280000]。"""
+        """用户示例 1：红色均价 1,100,000、分析值 1.8 → [1920000, 280000] 在结果中。"""
         from predictor.itemguess import guess_items
 
-        result = guess_items(self.catalog, "red", avg=1100000, est_count=1.8)
-        self.assertEqual(result["candidates"][0]["count"], 2)
-        combo = result["candidates"][0]["combos"][0]
-        self.assertEqual(combo["sum"], 2200000)
-        self.assertEqual(sorted(combo["items"]), [280000, 1920000])
+        result = guess_items(self.items_path, "red", avg=1100000, est_count=1.8)
+        self.assertEqual(result["color"], "red")
+        self.assertEqual(result["avg_int"], 1100000)
+        n2 = [c for c in result["candidates"] if c["count"] == 2]
+        self.assertEqual(len(n2), 1)
+        self.assertEqual(n2[0]["combos"][0]["prices"], [280000, 1920000])
+        self.assertEqual(n2[0]["combos"][0]["sum"], 2200000)
 
     def test_example_average_2293333_est_1_9(self):
-        """用户示例 2：均价 2,293,333、分析值 1.9 → 数量 3 的倍数。"""
+        """用户示例 2：均价 2,293,333、分析值 1.9 → 可行数量均为 3 的倍数。"""
         from predictor.itemguess import guess_items
 
-        result = guess_items(self.catalog, "red", avg=2293333, est_count=1.9)
-        self.assertEqual(result["divisibility"], 3)
-        # 估计 1.9 被拉到最近的 3 的倍数：3
-        self.assertEqual(result["candidates"][0]["count"], 3)
-        # 候选组合平均价约 2.29M，数量为 3
-        for combo in result["candidates"][0]["combos"]:
-            self.assertEqual(len(combo["items"]), 3)
+        result = guess_items(self.items_path, "red", avg=2293333, est_count=1.9)
+        self.assertEqual(result["avg_int"], 2293333)
+        self.assertIsNotNone(result["length_gcd"])
+        self.assertEqual(result["length_gcd"] % 3, 0)
+        for cand in result["candidates"]:
+            self.assertEqual(cand["count"] % 3, 0)
+            for combo in cand["combos"]:
+                self.assertEqual(len(combo["prices"]), cand["count"])
 
     def test_example_average_826667_est_1_9(self):
+        """均价 826,667、分析值 1.9 → 3 件组合 [140000,420000,1920000] 等。"""
         from predictor.itemguess import guess_items
 
-        result = guess_items(self.catalog, "red", avg=826667, est_count=1.9)
-        self.assertEqual(result["divisibility"], 3)
-        self.assertEqual(result["candidates"][0]["count"], 3)
-        items = sorted(result["candidates"][0]["combos"][0]["items"])
-        self.assertEqual(items, [140000, 420000, 1920000])
+        result = guess_items(self.items_path, "red", avg=826667, est_count=1.9)
+        n3 = [c for c in result["candidates"] if c["count"] == 3]
+        self.assertEqual(len(n3), 1)
+        prices = [combo["prices"] for combo in n3[0]["combos"]]
+        self.assertIn([140000, 420000, 1920000], prices)
+        self.assertIn([280000, 280000, 1920000], prices)
 
-    def test_find_combinations_exact(self):
-        from predictor.itemguess import find_combinations, price_pool
-
-        combos = find_combinations(price_pool(self.catalog, "red"), 3, 2480000, 2480000)
-        self.assertIn((140000, 420000, 1920000), combos)
-        self.assertIn((280000, 280000, 1920000), combos)
-
-    def test_guess_by_total_only(self):
+    def test_count_option_limits_length(self):
         from predictor.itemguess import guess_items
 
-        result = guess_items(self.catalog, "red", total=2480000, count=3)
-        self.assertEqual(result["candidates"][0]["count"], 3)
-        self.assertEqual(result["candidates"][0]["sum"], 2480000)
+        result = guess_items(self.items_path, "red", avg=826667, est_count=1.9, count=3)
+        self.assertEqual(result["lengths"], [3])
+        self.assertEqual(result["count"], 3)
+
+    def test_modes_control_rounding_rules(self):
+        from predictor.itemguess import guess_items
+
+        # 826667 在 FLOOR 下无解，在 ROUND 下有解
+        strict = guess_items(
+            self.items_path, "red", avg=826667, est_count=1.9,
+            modes=("FLOOR",), max_len=3,
+        )
+        self.assertEqual(strict["total"], 0)
+        rounded = guess_items(
+            self.items_path, "red", avg=826667, est_count=1.9,
+            modes=("ROUND",), max_len=3,
+        )
+        self.assertGreater(rounded["total"], 0)
+
+    def test_may_count_is_min(self):
+        from predictor.itemguess import guess_items
+
+        # 1.8 视为下界 → 从 ceil(1.8)=2 起，仍能找到 n=2
+        result = guess_items(
+            self.items_path, "red", avg=1100000, est_count=1.8,
+            may_count_is_min=True, max_len=3,
+        )
+        self.assertTrue(result["may_count_is_min"])
+        self.assertIn(2, result["lengths"])
+
+    def test_empty_or_unknown_color_raises(self):
+        from predictor.itemguess import guess_items
+
+        with self.assertRaises(ValueError):
+            guess_items(self.items_path, "unknown", avg=100)
+        with self.assertRaises(ValueError):
+            guess_items(self.items_path, "red", avg=None)
 
     def test_guess_cli_flag(self):
         from predictor.cli import main
@@ -650,6 +665,7 @@ class ItemGuessTests(unittest.TestCase):
         text = out.getvalue()
         self.assertEqual(code, 0)
         self.assertIn("物品组合猜测", text)
+        self.assertIn("C++ solver", text)
         self.assertIn("280,000", text)
         self.assertIn("1,920,000", text)
 
@@ -661,6 +677,43 @@ class ItemGuessTests(unittest.TestCase):
             code = main(["--guess=red:abc"])
         self.assertEqual(code, 1)
         self.assertIn("格式错误", err.getvalue())
+
+    def test_guess_cli_modes_and_max_combos(self):
+        from predictor.cli import main
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(
+                ["--guess=red:826667:1.9", "--modes=ROUND", "--max-combos=2",
+                 "--max-len=3", "--color=never"]
+            )
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("取整规则: ROUND", text)
+        self.assertIn("返回 2 个组合", text)
+        self.assertIn("n=3 (2 组", text)
+
+    def test_guess_cli_missing_solver_hint(self):
+        """solver 未构建时应给出明确的构建提示，而不是 traceback。"""
+        from predictor import itemguess
+
+        old_build = itemguess._BUILD_DIR
+        saved_mod = sys.modules.pop("slover", None)
+        build_str = str(ROOT / "solver" / "build")
+        removed_paths = [p for p in sys.path if p == build_str]
+        for p in removed_paths:
+            sys.path.remove(p)
+        try:
+            itemguess._BUILD_DIR = ROOT / "no_such_build_dir"
+            with self.assertRaises(itemguess.SolverUnavailable) as ctx:
+                itemguess._load_slover()
+            self.assertIn("cmake", str(ctx.exception))
+        finally:
+            itemguess._BUILD_DIR = old_build
+            for p in removed_paths:
+                sys.path.insert(0, p)
+            if saved_mod is not None:
+                sys.modules["slover"] = saved_mod
 
     def test_guess_interactive_command(self):
         from predictor.cli import main
@@ -674,16 +727,17 @@ class ItemGuessTests(unittest.TestCase):
         finally:
             sys.stdin = old_stdin
         text = out.getvalue()
-        self.assertIn("物品组合猜测 (red)", text)
-        self.assertIn("1920000", text.replace(",", ""))
+        self.assertIn("物品组合猜测 (red", text)
+        self.assertIn("140,000", text)
+        self.assertIn("1,920,000", text)
 
     def test_format_guess_output(self):
         from predictor.itemguess import format_guess, guess_items
 
-        result = guess_items(self.catalog, "red", avg=1100000, est_count=1.8)
+        result = guess_items(self.items_path, "red", avg=1100000, est_count=1.8)
         text = format_guess(result)
         self.assertIn("物品组合猜测", text)
-        self.assertIn("候选数量 n=2", text)
+        self.assertIn("n=2", text)
         self.assertIn("2,200,000", text)
 
 
