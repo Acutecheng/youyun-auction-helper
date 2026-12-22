@@ -51,12 +51,13 @@ python -m unittest discover -s tests -v
 
 对每个样例（留一法训练）按样例自身已知字段逐步加入条件：
 
-```
+```text
 pgr → red >= → purple avg → golden >= → golden avg → red avg
     → purple >= → blue >= → blue avg → green >= → 各色精确数量
 ```
 
 每一步输出总数量、总价的预测值与偏差率（✓ / ✗ 是否在容差内），并给出：
+
 - 每个样例在第几个条件后首次达标（`--tol` 可调，默认 10%）；
 - 按条件类型汇总（pgr / count_lb / avg / count_eq）的平均与最大偏差；
 - 达标样例数、所需条件数分布；缺少总数量/总价真实值的样例单列、不参与判定。
@@ -78,7 +79,7 @@ cmake --build solver/build
 
 用法：
 
-```
+```text
 python analyze.py --guess=red:1100000:1.8
 python analyze.py --guess=red:2293333:1.9
 python analyze.py --guess=red:826667:1.9
@@ -97,7 +98,7 @@ python analyze.py --guess=red:826667:1.9
 
 示例（默认 ROUND+TRUNC，max-combos=10）：
 
-```
+```text
 python analyze.py --guess=red:1100000:1.8
   目标均价: 1,100,000   数量分析值: 1.8
   n=2  [280,000, 1,920,000] 合计 2,200,000 均价 1,100,000.0
@@ -148,14 +149,14 @@ python analyze.py --guess=red:826667:1.9
 可调参数（可写在命令行，也可以在交互中重新运行）：
 
 | 参数 | 默认 | 含义 |
-|---|---:|---|
+| --- | ---: | --- |
 | `--boost-window` | 2 | 候选件数取 `n_est ± N` |
 | `--boost-avg-tolerance` | 0.02 | 可达均价允许偏离 `a_est` 的比例（±2%） |
 | `--boost-max-count` | 30 | solver 校验的最大件数，超过则跳过并提示 |
 
 示例（`pgr 12`，随后 `red avg 896000`）：
 
-```
+```text
 === Boost 模式：C++ solver 辅助分析（数量/总价校验）===
 当前约束: pgr=12
   基础模型总价: 3,459,669  已分析颜色建议总价: 1,792,000  已分析颜色建议数量合计: 2.0
@@ -209,7 +210,7 @@ CLI 输出带 ANSI 颜色语义：**grey** 极不重要（帮助、说明、参�
 
 ## 交互命令
 
-```
+```text
 pgr 8               # 指定紫/金/红三色数量之和
 blue >= 20          # 给蓝色数量加下界（可叠加，-f/--force 覆盖）
 purple avg 80000    # 指定紫色的单位均价
@@ -221,7 +222,7 @@ quit
 
 ## 项目结构
 
-```
+```text
 analyze.py              兼容入口（保留原 `python analyze.py` 用法）
 predictor/
   data.py               读取 JSONC 样本与 Items.json、规范化样本
@@ -256,7 +257,7 @@ solver/                 C++ 组合求解器（CMake + pybind11）
 ## 回测结果（留一法，bw=0.4，只用 pgr 条件）
 
 | 颜色 | 数量 MAE | 数量 MAPE | 价值 MAE | 价值 MAPE | 基线数量 MAE | 基线数量 MAPE |
-|---|---:|---:|---:|---:|---:|---:|
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | green | 0.0 | - | 0 | - | 0.0 | - |
 | blue | 5.7 | 29.3% | - | - | 7.6 | 54.0% |
 | purple | 1.6 | 19.6% | 74,641 | 21.5% | 1.8 | 20.2% |
