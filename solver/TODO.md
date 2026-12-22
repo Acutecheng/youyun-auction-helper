@@ -1,5 +1,8 @@
- # TODO
- 
+# TODO
+
+> [!NOTE]
+> 已实现.
+
 使用 cpp 完成此题目，并使用 pybind11 提供 python 绑定。
 
 > [!NOTE]
@@ -42,7 +45,7 @@ maxLen int 长度搜索上限（可选，默认 ceil(may_count) + 10）
 
 ### 输出
 
-返回 vector<vector<int>>，每个内层 vector<int> 是一个可行组合，满足：
+返回 `vector<vector<int>>`，每个内层 `vector<int>` 是一个可行组合，满足：
 
 · 组合内部非降序；
 · 组合长度在 `[minLen, maxLen]` 范围内；
@@ -63,12 +66,13 @@ maxLen int 长度搜索上限（可选，默认 ceil(may_count) + 10）
 
 设组合和为 S，长度为 n，目标平均值为 a = avg：
 
-模式 条件
-EXACT S == a * n
-FLOOR a * n <= S < (a + 1) * n
-CEIL (a - 1) * n < S <= a * n
-ROUND 2S >= (2a - 1) * n 且 2S < (2a + 1) * n（四舍五入，half-up）
-TRUNC a > 0 同 FLOOR；a < 0 同 CEIL；a == 0 时 -n < S < n
+| 模式 | 条件 |
+| --- | --- |
+| `EXACT` | `S == a * n` |
+| `FLOOR` | `a * n <= S < (a + 1) * n` |
+| `CEIL` | `(a - 1) * n < S <= a * n` |
+| `ROUND` | `2S >= (2a - 1) * n 且 2S < (2a + 1) * n（四舍五入，half-up）` |
+| `TRUNC` | `a > 0 同 FLOOR；a < 0 同 CEIL；a == 0 时 -n < S < n` |
 
 组合可行当且仅当在 modes 中至少存在一种模式使其成立。
 
@@ -85,7 +89,7 @@ TRUNC a > 0 同 FLOOR；a < 0 同 CEIL；a == 0 时 -n < S < n
 
 #### 示例 1
 
-```
+```text
 list = {10, 20}
 may_count = 1.1
 avg = 13
@@ -97,7 +101,7 @@ maxLen = 5
 
 输出（按长度优先）：
 
-```
+```text
 [10,10,20]         // 长度 3，平均 13.33，ROUND -> 13
 [10,10,10,20]      // 长度 4，平均 12.5，ROUND -> 13
 ...
@@ -105,7 +109,7 @@ maxLen = 5
 
 #### 示例 2
 
-```
+```text
 list = {1, 2, 3}
 may_count = 3.2
 avg = 2
@@ -116,7 +120,7 @@ minLen = ceil(3.2) = 4，因此只搜索长度 >= 4 的组合。
 
 #### 示例 3
 
-```
+```text
 list = {1, 2, 3}
 may_count = 3.2
 avg = 2
@@ -134,7 +138,7 @@ minLen = floor(3.2) = 3，从长度 3 开始向上搜索，长度 3 的 {1, 2, 3
 5. 递归中需做剪枝：
    · 当前和 + 剩余长度 × 当前最小值 > 允许的最大和时，可提前结束循环；
    · 当前和 + 当前值 + (剩余长度 - 1) × 最大值 < 允许的最小和时，跳过当前分支。
-6. 允许的最大和/最小和按 globalMax = (avg + 1) * n、globalMin = (avg - 1) * n 宽松估计，覆盖所有取整模式。
+6. 允许的最大和/最小和按 `globalMax = (avg + 1) * n`、`globalMin = (avg - 1) * n` 宽松估计，覆盖所有取整模式。
 
 ### 函数签名（C++）
 
