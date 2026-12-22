@@ -28,6 +28,7 @@ from .data import (
     load_jsonc,
 )
 from .ansi import cyan, grey, red, set_color_mode, yellow
+from .itemguess import format_guess, guess_items
 from .model import (
     DEFAULT_KERNEL_BW,
     explain_estimate,
@@ -249,12 +250,41 @@ def main(argv=None):
         default="auto",
         help="终端颜色：auto 仅 TTY 着色，always 强制，never 关闭（默认 auto）",
     )
+    parser.add_argument(
+        "--guess",
+        dest="guess_spec",
+        default=None,
+        metavar="COLOR:AVG[:COUNT]",
+        help="按物品表反推可能组合，如 --guess=red:1100000:1.8；也支持 --guess=red:1100000",
+    )
     args = parser.parse_args(argv)
     set_color_mode(args.color)
 
     root = Path(__file__).resolve().parent.parent
     items_arg = args.items if args.items is not None else str(root / "Items.json")
     items_path = Path(items_arg).resolve()
+
+    if args.guess_spec is not None:
+        parts = args.guess_spec.split(":")
+        if not parts or parts[0] not in COLOR_ALIASES:
+            print(red(f"未知颜色或格式错误: {args.guess_spec}（应为 COLOR:AVG[:COUNT]）"), file=sys.stderr)
+            return 1
+        color = COLOR_ALIASES[parts[0]]
+        try:
+            avg = parse_number(parts[1]) if len(parts) >= 2 and parts[1] else None
+            est_count = parse_number(parts[2]) if len(parts) >= 3 and parts[2] else None
+        except (ValueError, IndexError):
+            print(red(f"格式错误: {args.guess_spec}（应为 COLOR:AVG[:COUNT]）"), file=sys.stderr)
+            return 1
+        if len(parts) > 3 or avg is None:
+            print(red(f"格式错误: {args.guess_spec}（应为 COLOR:AVG[:COUNT]）"), file=sys.stderr)
+            return 1
+        if not items_path.exists():
+            print(red(f"错误: 找不到物品表 {items_path}"), file=sys.stderr)
+            return 1
+        catalog = build_catalog_stats(load_catalog(str(items_path)))
+        print(format_guess(guess_items(catalog, color, avg=avg, est_count=est_count)))
+        return 0
 
     if args.test_progressive_data is not None:
         from .progressive import format_progressive_test, run_progressive_test
@@ -306,6 +336,7 @@ def main(argv=None):
     print(grey("  pgr <count>"))
     print(grey("  <color> <</<=/>/>=/= <count> [-f/--force]"))
     print(grey("  <color> avg <price> [-f/--force]"))
+    print(grey("  <color> guess [avg] [count]   # 按物品表反推可能的物品组合"))
     print(grey("  explain       # 解释当前估算所用的样本、权重与依据"))
     print(grey("  reset"))
     print(grey("  reload        # 重新读取样本并重建模型"))
@@ -417,6 +448,29 @@ def main(argv=None):
             continue
 
         color = COLOR_ALIASES[color_key]
+
+        if len(tokens) >= 2 and tokens[1].lower() == "guess":
+            # <color> guess [avg] [count]
+            catalog = model.get("catalog") or {}
+            if not catalog:
+                print(yellow("没有物品表，无法推测物品组合（请确认 Items.json 存在）。"))
+                continue
+            avg = None
+            est_count = None
+            try:
+                if len(tokens) >= 3:
+                    avg = parse_number(tokens[2])
+                if len(tokens) >= 4:
+                    est_count = parse_number(tokens[3])
+            except ValueError:
+                print(red(f"用法: {color} guess [avg] [count]"))
+                continue
+            if len(tokens) > 4:
+                print(red(f"用法: {color} guess [avg] [count]"))
+                continue
+            result = guess_items(catalog, color, avg=avg, est_count=est_count)
+            print(format_guess(result))
+            continue
 
         if len(tokens) < 2:
             print(

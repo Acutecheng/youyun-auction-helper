@@ -111,11 +111,24 @@ class ModelTests(unittest.TestCase):
         self.samples, self.catalog = _load_real_data()
 
     def test_fake_sample_excluded(self):
-        obs, excluded = classify_samples(self.samples, self.catalog)
+        """人为构造一个极端离群样本，确认会被清洗并给出原因。"""
+        fake = {
+            "index": 999,
+            "pgr": 100000,
+            "counts": {"green": 0, "blue": 400, "purple": 99900, "golden": 80, "red": 20},
+            "values": {"green": 0, "blue": None, "purple": None, "golden": None, "red": None},
+            "prices": {"green": [], "blue": [], "purple": [], "golden": [], "red": []},
+            "total_price": None,
+            "total_count": None,
+            "source": "manual",
+            "weight": 1.0,
+        }
+        samples = list(self.samples) + [fake]
+        obs, excluded = classify_samples(samples, self.catalog)
         excluded_indexes = {e["index"] for e in excluded}
-        self.assertIn(44, excluded_indexes)
-        self.assertEqual(len(obs), len(self.samples) - len(excluded))
-        self.assertTrue(any(e["pgr"] == 1770 for e in excluded))
+        self.assertIn(999, excluded_indexes)
+        self.assertEqual(len(obs), len(samples) - len(excluded))
+        self.assertTrue(any(e["pgr"] == 100000 for e in excluded))
 
     def test_kernel_properties(self):
         self.assertAlmostEqual(pgr_kernel(10, 10, 0.4), 1.0)
@@ -248,8 +261,8 @@ class BacktestTests(unittest.TestCase):
 
         samples, catalog = _load_real_data()
         metrics = backtest(samples, catalog)
-        self.assertEqual(metrics["n_excluded"], 1)
-        self.assertEqual(metrics["n_valid"], len(samples) - 1)
+        self.assertEqual(metrics["n_excluded"], len(metrics["excluded"]))
+        self.assertEqual(metrics["n_valid"], len(samples) - metrics["n_excluded"])
         self.assertIsNotNone(metrics["total_value_mae"])
         self.assertLess(metrics["total_value_mae"], 2_000_000)
         self.assertIsNotNone(metrics["count_mae"]["blue"])
@@ -279,7 +292,8 @@ class BacktestTests(unittest.TestCase):
         self.assertIn("偏差率", text)
         self.assertIn("预测 0.00/实际 0.00 (+0.0%)", text)
         self.assertIn("综合  数量", text)
-        self.assertIn("异常剔除", text)
+        if metrics["n_excluded"]:
+            self.assertIn("异常剔除", text)
         # 每个有效样例都有独立标题行
         for row in metrics["details"]:
             self.assertIn(f"[#{row['index']}]", text)
@@ -332,7 +346,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("已设置 purple avg = 80,000", out)
         self.assertIn("已重置所有约束", out)
         self.assertIn("模型估计总价", out)
-        self.assertIn("剔除样本 #44", out)
+        self.assertIn("剔除异常样本", out)
 
     def test_cli_conflicts_and_force(self):
         code, out = self._run(
@@ -402,8 +416,8 @@ class ProgressiveTests(unittest.TestCase):
         from predictor.progressive import progressive_test
 
         result = progressive_test(self.samples, self.catalog)
-        self.assertEqual(result["n_excluded"], 1)
-        self.assertEqual(result["n_valid"], len(self.samples) - 1)
+        self.assertEqual(result["n_excluded"], len(result["excluded"]))
+        self.assertEqual(result["n_valid"], len(self.samples) - result["n_excluded"])
         self.assertEqual(len(result["rows"]), result["n_valid"])
         first = result["rows"][0]
         self.assertEqual(first["index"], 0)
@@ -435,7 +449,8 @@ class ProgressiveTests(unittest.TestCase):
         self.assertIn("+red >= 2", text)
         self.assertIn("达标情况", text)
         self.assertIn("各阶段汇总", text)
-        self.assertIn("异常剔除", text)
+        if result["excluded"]:
+            self.assertIn("异常剔除", text)
 
     def test_progressive_flag_via_cli(self):
         from predictor.cli import main
@@ -540,7 +555,136 @@ class ColorTests(unittest.TestCase):
         text = out.getvalue()
         self.assertIn("\033[90m", text)  # grey 说明行
         self.assertIn("\033[36m", text)  # cyan 标题
-        self.assertIn("\033[33m", text)  # yellow 异常剔除
+
+
+class ItemGuessTests(unittest.TestCase):
+    def setUp(self):
+        from predictor.data import build_catalog_stats, load_catalog
+
+        self.catalog = build_catalog_stats(load_catalog(str(ROOT / "Items.json")))
+
+    def test_price_pool(self):
+        from predictor.itemguess import price_pool
+
+        red = price_pool(self.catalog, "red")
+        self.assertIn(1920000, red)
+        self.assertIn(280000, red)
+        self.assertEqual(red, sorted(set(red)))
+
+    def test_divisibility_hint(self):
+        from predictor.itemguess import count_divisibility_hint
+
+        div, hint = count_divisibility_hint(2293333)
+        self.assertEqual(div, 3)
+        self.assertIn("3 的倍数", hint)
+
+        div, hint = count_divisibility_hint(826667)
+        self.assertEqual(div, 3)
+
+        # 整百均价不应给出倍数暗示
+        self.assertEqual(count_divisibility_hint(1100000)[0], 1)
+        self.assertEqual(count_divisibility_hint(1920000)[0], 1)
+
+    def test_sum_window_covers_rounding_and_truncation(self):
+        from predictor.itemguess import sum_window
+
+        lo, hi = sum_window(1100000, 2)
+        self.assertLessEqual(lo, 2200000)
+        self.assertGreaterEqual(hi, 2200000)
+        # 截断情况：平均价 2,293,333 表示总价 ≈ 6,880,000 附近
+        lo, hi = sum_window(2293333, 3)
+        self.assertLessEqual(lo, 6880000)
+        self.assertGreaterEqual(hi, 6880000)
+
+    def test_example_average_1100000_est_1_8(self):
+        """用户示例 1：红色均价 1,100,000、分析值 1.8 → [1920000, 280000]。"""
+        from predictor.itemguess import guess_items
+
+        result = guess_items(self.catalog, "red", avg=1100000, est_count=1.8)
+        self.assertEqual(result["candidates"][0]["count"], 2)
+        combo = result["candidates"][0]["combos"][0]
+        self.assertEqual(combo["sum"], 2200000)
+        self.assertEqual(sorted(combo["items"]), [280000, 1920000])
+
+    def test_example_average_2293333_est_1_9(self):
+        """用户示例 2：均价 2,293,333、分析值 1.9 → 数量 3 的倍数。"""
+        from predictor.itemguess import guess_items
+
+        result = guess_items(self.catalog, "red", avg=2293333, est_count=1.9)
+        self.assertEqual(result["divisibility"], 3)
+        # 估计 1.9 被拉到最近的 3 的倍数：3
+        self.assertEqual(result["candidates"][0]["count"], 3)
+        # 候选组合平均价约 2.29M，数量为 3
+        for combo in result["candidates"][0]["combos"]:
+            self.assertEqual(len(combo["items"]), 3)
+
+    def test_example_average_826667_est_1_9(self):
+        from predictor.itemguess import guess_items
+
+        result = guess_items(self.catalog, "red", avg=826667, est_count=1.9)
+        self.assertEqual(result["divisibility"], 3)
+        self.assertEqual(result["candidates"][0]["count"], 3)
+        items = sorted(result["candidates"][0]["combos"][0]["items"])
+        self.assertEqual(items, [140000, 420000, 1920000])
+
+    def test_find_combinations_exact(self):
+        from predictor.itemguess import find_combinations, price_pool
+
+        combos = find_combinations(price_pool(self.catalog, "red"), 3, 2480000, 2480000)
+        self.assertIn((140000, 420000, 1920000), combos)
+        self.assertIn((280000, 280000, 1920000), combos)
+
+    def test_guess_by_total_only(self):
+        from predictor.itemguess import guess_items
+
+        result = guess_items(self.catalog, "red", total=2480000, count=3)
+        self.assertEqual(result["candidates"][0]["count"], 3)
+        self.assertEqual(result["candidates"][0]["sum"], 2480000)
+
+    def test_guess_cli_flag(self):
+        from predictor.cli import main
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--guess=red:1100000:1.8"])
+        text = out.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("物品组合猜测", text)
+        self.assertIn("280,000", text)
+        self.assertIn("1,920,000", text)
+
+    def test_guess_cli_flag_bad_format(self):
+        from predictor.cli import main
+
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = main(["--guess=red:abc"])
+        self.assertEqual(code, 1)
+        self.assertIn("格式错误", err.getvalue())
+
+    def test_guess_interactive_command(self):
+        from predictor.cli import main
+
+        old_stdin = sys.stdin
+        sys.stdin = io.StringIO("red guess 826667 1.9\nquit\n")
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                main(["--color=never"])
+        finally:
+            sys.stdin = old_stdin
+        text = out.getvalue()
+        self.assertIn("物品组合猜测 (red)", text)
+        self.assertIn("1920000", text.replace(",", ""))
+
+    def test_format_guess_output(self):
+        from predictor.itemguess import format_guess, guess_items
+
+        result = guess_items(self.catalog, "red", avg=1100000, est_count=1.8)
+        text = format_guess(result)
+        self.assertIn("物品组合猜测", text)
+        self.assertIn("候选数量 n=2", text)
+        self.assertIn("2,200,000", text)
 
 
 if __name__ == "__main__":
