@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 240" fill="none">
+ <defs>
+  <linearGradient id="gold"><stop stop-color="#c86b1b"/><stop offset=".07" stop-color="#ffb735"/><stop offset=".23" stop-color="#ffe885"/><stop offset=".34" stop-color="#fff5ae"/><stop offset=".47" stop-color="#ffd350"/><stop offset=".66" stop-color="#f7a22a"/><stop offset=".84" stop-color="#db7419"/><stop offset="1" stop-color="#ffcf51"/></linearGradient>
+  <linearGradient id="flat" x1="0" y1="0" x2=".6" y2="1"><stop stop-color="#fff9c1"/><stop offset=".55" stop-color="#ffdb55"/><stop offset="1" stop-color="#ff9f27"/></linearGradient>
+  <linearGradient id="band"><stop stop-color="#4217ae"/><stop offset=".12" stop-color="#8b50ff"/><stop offset=".32" stop-color="#b79aff"/><stop offset=".47" stop-color="#966bff"/><stop offset=".73" stop-color="#5d2bdd"/><stop offset=".9" stop-color="#4014ae"/><stop offset="1" stop-color="#9d66ff"/></linearGradient>
+  <linearGradient id="shaft" x2="0" y2="1"><stop stop-color="#5220c2"/><stop offset=".15" stop-color="#9765ff"/><stop offset=".3" stop-color="#c8acff"/><stop offset=".42" stop-color="#a581ff"/><stop offset=".66" stop-color="#7239ee"/><stop offset=".9" stop-color="#421598"/><stop offset="1" stop-color="#8752ef"/></linearGradient>
+  <linearGradient id="cap" x2="0" y2="1"><stop stop-color="#ff9c23"/><stop offset=".18" stop-color="#ffe982"/><stop offset=".32" stop-color="#ffffb0"/><stop offset=".69" stop-color="#ffb936"/><stop offset=".86" stop-color="#d77121"/><stop offset="1" stop-color="#ffba34"/></linearGradient>
+  <linearGradient id="top" x2="0" y2="1"><stop stop-color="#5827bd"/><stop offset="1" stop-color="#a983ff"/></linearGradient>
+  <radialGradient id="glow"><stop stop-color="#fff7bd"/><stop offset="1" stop-color="#fff3a8" stop-opacity="0"/></radialGradient>
+  <filter id="shadow" x="-70%" y="-60%" width="240%" height="240%"><feGaussianBlur stdDeviation="5"/></filter>
+  <g id="star"><path d="M0 -11 Q1 -1 9 0 Q1 1 0 11 Q-1 1 -9 0 Q-1 -1 0 -11" fill="currentColor"/></g>
+  <g id="coin">
+    <path d="M-18 -3v6a18 12 0 0 0 36 0v-6" fill="url(#gold)" stroke="#ffb73c" stroke-width=".5"/>
+    <ellipse cy="-3" rx="18" ry="12" fill="url(#flat)" stroke="#fff298" stroke-width="1"/>
+    <ellipse cy="-3" rx="13" ry="8.5" fill="#f9ad28" stroke="#ffed78" stroke-width="1.5"/>
+    <path d="M-7 -3l7 -5 7 5-7 5z" fill="#ffe467"/>
+  </g>
+ </defs>
+ <g stroke="#fff" stroke-opacity=".15" stroke-width="1.1">
+  <circle cx="161" cy="121" r="111"/><circle cx="161" cy="121" r="132"/>
+  <path d="M30 181C-43 106 218 8 281 69S113 280 30 181Z" transform="rotate(-15 154 126)" stroke-dasharray="4 6"/>
+ </g>
+ <use href="#coin" transform="translate(229 137) rotate(38) scale(.86)"/>
+ <use href="#coin" transform="translate(37 107) rotate(-53) scale(.65)"/>
+ <g color="#fff5b7"><use href="#star" transform="translate(41 45) scale(.65)"/><use href="#star" transform="translate(159 43) scale(1.05)"/><use href="#star" transform="translate(245 98) scale(.78)"/><use href="#star" transform="translate(225 195) scale(.9)"/><use href="#star" transform="translate(20 155) scale(.45)"/></g>
+ <g fill="#fff" opacity=".8"><circle cx="206" cy="30" r="2"/><circle cx="177" cy="31" r="1.2"/><circle cx="259" cy="159" r="2"/><circle cx="45" cy="134" r="2.4"/><circle cx="12" cy="85" r="1.5"/></g>
+ <ellipse cx="134" cy="208" rx="92" ry="13" fill="#321389" opacity=".46" filter="url(#shadow)"/>
+ <g transform="translate(127 180)">
+  <path d="M-78 6V18A78 21 0 0 0 78 18V6" fill="url(#gold)"/>
+  <ellipse cy="7" rx="78" ry="21" fill="url(#flat)"/>
+  <path d="M-72 0V12A72 19 0 0 0 72 12V0" fill="url(#band)"/>
+  <path d="M-72 -4V2A72 19 0 0 0 72 2V-4" fill="url(#gold)"/>
+  <ellipse cy="-4" rx="72" ry="20" fill="url(#flat)" stroke="#fff7ae" stroke-width="1.4"/>
+  <ellipse cy="-4" rx="63" ry="16" fill="url(#top)" stroke="#e3861e" stroke-width="2"/>
+  <ellipse cy="-5" rx="54" ry="12.5" stroke="#cea3ff" stroke-width="1.1"/>
+  <ellipse cx="13" cy="-4" rx="32" ry="7" filter="url(#shadow)" fill="#33117f" opacity=".8"/>
+ </g>
+ <g transform="translate(105 100) rotate(-31)">
+  <path d="M16 -11L143 -15Q160 -14 160 0T143 15L16 11Z" fill="url(#shaft)" stroke="#5922ae" stroke-width="1"/>
+  <path d="M55 -11L136 -14Q129 0 136 14L55 11Q50 0 55 -11" fill="url(#shaft)"/>
+  <path d="M34 -14H53Q47 0 53 14H34Z M56 -12H61Q56 0 61 12H56Q50 0 56 -12M126 -15H130Q123 0 130 15H126Q119 0 126 -15 M134 -16H142Q135 0 142 16H134Q127 0 134 -16M149 -16Q165 -16 165 0T149 16Q140 0 149 -16" fill="url(#cap)"/>
+  <path d="M65 -8L119 -10" stroke="#f7edff" stroke-linecap="round" stroke-width="1.8" opacity=".75"/>
+  <rect x="-33" y="-43" width="66" height="86" rx="7" fill="url(#gold)"/>
+  <path d="M-35 -28Q0 -17 35 -28V26Q0 37 -35 26Z" fill="url(#band)"/>
+  <path d="M-35 -24Q0 -13 35 -24M-35 22Q0 33 35 22" stroke="url(#gold)" stroke-width="2.8"/>
+  <path d="M-2 -15L4 -3L17 0L6 6L3 19L-4 9L-17 6L-7 -2Z" fill="#b4592b" transform="translate(0 2)"/>
+  <path d="M-2 -15L4 -3L17 0L6 6L3 19L-4 9L-17 6L-7 -2Z" fill="url(#flat)" stroke="#fff1a5" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M-2 -15L0 3L17 0L6 6L3 19L0 3L-17 6L-7 -2Z" fill="#fff9c2" opacity=".68"/>
+  <path d="M-40 -50V-39C-40 -26 40 -26 40 -39V-50Z" fill="url(#gold)" stroke="#fdb735"/>
+  <path d="M-39 -39C-39 -27 39 -27 39 -39" stroke="#fff08e" stroke-width="1.6"/>
+  <ellipse cy="-50" rx="40" ry="10" fill="url(#flat)" stroke="#ffeda1" stroke-width="1.8"/>
+  <ellipse cy="-50" rx="32" ry="6.5" fill="#ffcb46" stroke="#f59e21"/>
+  <path d="M-40 37Q-40 33 -33 32C-18 40 18 40 33 32Q40 33 40 37V51C40 65 -40 65 -40 51Z" fill="url(#gold)" stroke="#ffbf34"/>
+  <path d="M-39 37C-37 47 37 47 39 37" stroke="#ffed94" stroke-width="2.7"/>
+  <path d="M-40 51C-40 65 40 65 40 51C38 67 -38 67 -40 51" fill="#e17d2c"/>
+  <circle cx="-28" cy="-41" r="23" fill="url(#glow)"/>
+ </g>
+ <g color="#fff"><use href="#star" transform="translate(58 77) scale(1.1)"/><use href="#star" transform="translate(166 134) scale(.68)"/><use href="#star" transform="translate(69 193) scale(.7)"/></g>
+ <use href="#coin" transform="translate(37 193) rotate(28) scale(.91)"/>
+</svg>

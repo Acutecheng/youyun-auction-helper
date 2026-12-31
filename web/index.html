@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>一槌定暴富 · 游云估价</title>
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap nav">
+        <a class="brand" href="#estimate"
+          ><img src="/logo.svg" alt="" width="38" height="38" />一槌定暴富</a
+        >
+        <nav aria-label="主要功能">
+          <a href="#estimate" data-icon="chart">竞拍估价</a>
+          <a href="#guess" data-icon="box">组合反推</a>
+          <a href="#items" data-icon="book">物品图鉴</a>
+        </nav>
+        <div class="tools">
+          <button id="history" data-icon="history">历史记录</button><span></span
+          ><button data-icon="help" id="help" aria-label="使用帮助" title="使用帮助"></button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="estimate">
+        <div class="heading">
+          <div>
+            <h1>游云估价</h1>
+            <span class="tag" data-icon="moon">奇珍之夜</span>
+          </div>
+          <div class="actions">
+            <button class="btn" id="save" data-icon="save">保存本局</button
+            ><button id="new" class="btn primary" data-icon="plus">新一局</button>
+          </div>
+        </div>
+        <div class="layout">
+          <section class="panel entry">
+            <div class="section-head">
+              <h2 data-icon="sliders">情报录入</h2>
+              <button class="link" id="example" data-icon="wand">填入示例</button>
+            </div>
+            <div class="pgr">
+              <div class="count-field">
+                <label for="pgr"><span id="gems" aria-hidden="true"></span>紫金红总件数</label>
+                <div class="stepper">
+                  <button id="minus" data-icon="minus" aria-label="紫金红减少一件"></button>
+                  <input
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    id="pgr"
+                    placeholder="未知"
+                    maxlength="3"
+                  />
+                  <button id="plus" data-icon="plus" aria-label="紫金红增加一件"></button>
+                </div>
+              </div>
+              <div class="count-field">
+                <label for="totalCells"><span data-icon="grid"></span>藏品总占格</label>
+                <div class="stepper">
+                  <button id="cellsMinus" data-icon="minus" aria-label="减少一格"></button>
+                  <input
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    id="totalCells"
+                    placeholder="未知"
+                    maxlength="4"
+                  />
+                  <button id="cellsPlus" data-icon="plus" aria-label="增加一格"></button>
+                </div>
+              </div>
+            </div>
+            <div class="input-grid legend">
+              <strong>品质情报</strong><span>件数</span><span>均价</span><span>已知总价</span>
+            </div>
+            <div id="rows"></div>
+            <div class="input-grid legend">
+              <strong>尺寸情报</strong><span>件数</span><span>均价</span><span>已知总价</span>
+            </div>
+            <div id="sizeRows"></div>
+            <div class="entry-foot">
+              <small>未知留空，确定没有填 0</small>
+              <div class="group">
+                <button class="subtle" id="undo" data-icon="history" disabled>撤销</button>
+                <button class="subtle" id="clear" data-icon="eraser">清空情报</button>
+              </div>
+            </div>
+          </section>
+          <div class="right">
+            <section class="hero" aria-label="估价结果">
+              <div class="summary">
+                <div class="amount-label">预估总价值<span id="status"></span></div>
+                <div class="amount">
+                  <strong id="total" aria-live="polite">—</strong
+                  ><button
+                    id="copy"
+                    title="复制预估总价值"
+                    data-icon="copy"
+                    aria-label="复制预估总价值"
+                  ></button>
+                </div>
+                <div class="metrics">
+                  <div>保守估价<b id="low">—</b></div>
+                  <div>乐观估价<b id="high">—</b></div>
+                </div>
+              </div>
+              <img src="/gavel.svg" alt="" class="art" />
+            </section>
+            <div class="notice" id="notice" role="alert" hidden></div>
+            <section class="panel breakdown">
+              <div class="section-head">
+                <h2 data-icon="pie">价值构成</h2>
+                <button id="why" class="subtle">估价依据<span data-icon="chevron"></span></button>
+              </div>
+              <div id="bar" aria-hidden="true"></div>
+              <table>
+                <thead>
+                  <tr>
+                    <th id="resultLabel">品质</th>
+                    <th>件数</th>
+                    <th>均价</th>
+                    <th>总价</th>
+                    <th>占比</th>
+                  </tr>
+                </thead>
+                <tbody id="values"></tbody>
+              </table>
+              <p class="muted" id="basis"></p>
+            </section>
+            <section class="panel coverage">
+              <div class="section-head">
+                <h2 data-icon="grid">情报覆盖</h2>
+                <span id="coveragePct"></span>
+              </div>
+              <div class="coverageLine"><span>已知尺寸占格</span><b id="covered">—</b></div>
+              <div class="track"><div id="cellBar"></div></div>
+              <div class="coverageLine"><span>剩余未知占格</span><b id="remaining">—</b></div>
+              <div class="coverageLine"><span>已填紫金红件数</span><b id="knownPgr">—</b></div>
+              <p id="derived" class="muted" hidden></p>
+            </section>
+          </div>
+        </div>
+        <div class="footnote">
+          <span data-icon="database" id="sampleNote">本地样本</span
+          ><span data-icon="info">保守与乐观估价为参考情景，并非出价上下限</span>
+        </div>
+      </section>
+      <section id="guess" hidden>
+        <div class="heading">
+          <div><h1>组合反推</h1></div>
+          <button class="btn" data-icon="download" id="import">导入当前线索</button>
+        </div>
+        <section class="panel extra">
+          <h2 data-icon="box">按均价查找可能的物品组合</h2>
+          <form id="guessForm">
+            <label>物品品质<select id="quality"></select></label>
+            <label
+              >物品均价<input
+                type="text"
+                id="guessAvg"
+                inputmode="numeric"
+                placeholder="例如 826667"
+                maxlength="10"
+                required
+            /></label>
+            <label
+              >确切件数（可选）<input
+                type="text"
+                id="guessCount"
+                inputmode="numeric"
+                placeholder="未知"
+                maxlength="2"
+            /></label>
+            <button class="btn primary" id="find" data-icon="search">查找组合</button>
+          </form>
+          <p class="muted">
+            不填件数时搜索 1–12 件，指定时支持 1–30 件。最多展示 10 种价格组合，同价物品仅列一个代表。
+          </p>
+        </section>
+        <div id="combinations" aria-live="polite"></div>
+      </section>
+      <section id="items" hidden>
+        <div class="heading">
+          <div>
+            <h1>物品图鉴</h1>
+            <span class="tag" id="itemCount"></span>
+          </div>
+        </div>
+        <section class="panel extra">
+          <div class="catalog-tools">
+            <div class="filters" id="filters"></div>
+            <div class="search" data-icon="search">
+              <input
+                type="search"
+                placeholder="搜索物品名称或价格"
+                id="search"
+                aria-label="搜索物品名称或价格"
+              />
+            </div>
+          </div>
+          <div id="catalog"></div>
+        </section>
+      </section>
+    </main>
+    <dialog id="modal" aria-labelledby="modalTitle">
+      <div class="section-head">
+        <h2 id="modalTitle"></h2>
+        <button data-icon="close" id="close" aria-label="关闭"></button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

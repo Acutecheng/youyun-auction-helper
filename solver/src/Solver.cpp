@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <unordered_map>
 
@@ -68,7 +69,8 @@ std::vector<std::string> Solver::load_items(const std::string& path)
     items_.clear();
     std::vector<std::string> colors;
 
-    std::ifstream file(path);
+    // pybind11 supplies UTF-8, not the Windows system code page.
+    std::ifstream file{std::filesystem::path{std::u8string(path.begin(), path.end())}};
     if (!file)
     {
         return colors;
